@@ -22,6 +22,10 @@ function Test-CfTls13Enabled {
     [OutputType([bool])]
     param($Instance)
 
+    if ($Instance.Data.type -eq 'internal') {
+        Add-MtTestResultDetail -Result "Zone $($Instance.Data.name) is an internal DNS zone; public TLS 1.3 settings do not apply." -SkippedBecause NotApplicable
+        return
+    }
     $value = Get-CfZoneSetting -ZoneId $Instance.Id -SettingId 'tls_1_3'
     if ($value -notin 'on', 'off', 'zrt') { throw "Unexpected TLS 1.3 value '$value'." }
 

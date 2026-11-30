@@ -1,4 +1,4 @@
-For each discovered zone, the minimum visitor TLS version should be at least TLS 1.2. This is a baseline choice for this pack; legacy clients that require TLS 1.0 or 1.1 would be unable to connect. Per-hostname minimum TLS settings may override the zone value.
+For each discovered public zone, the minimum visitor TLS version should be at least TLS 1.2. Internal DNS zones are not applicable because they do not serve public HTTP traffic. This is a baseline choice for this pack; legacy clients that require TLS 1.0 or 1.1 would be unable to connect. Per-hostname minimum TLS settings may override the zone value.
 
 #### Remediation action
 

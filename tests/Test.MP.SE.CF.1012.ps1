@@ -23,6 +23,10 @@ function Test-CfZoneManagedWaf {
     param($Instance)
 
     $zone = $Instance.Data
+    if ($zone.type -eq 'internal') {
+        Add-MtTestResultDetail -Result "Zone $($zone.name) is an internal DNS zone; public WAF managed ruleset coverage does not apply." -SkippedBecause NotApplicable
+        return
+    }
     if ($zone.plan.legacy_id -eq 'free' -or $zone.plan.name -match '^Free\b') {
         Add-MtTestResultDetail -Result "Zone $($zone.name) is on a Free plan. The Cloudflare Managed Ruleset is not available on this plan; assess the Free Managed Ruleset separately." -SkippedBecause NotApplicable
         return
@@ -34,7 +38,7 @@ function Test-CfZoneManagedWaf {
     $accountRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
     $zoneAssessment = Get-CfManagedWafAssessment -Ruleset $zoneRuleset -CustomRuleset $zoneCustomRuleset
     $accountAssessment = Get-CfManagedWafAssessment -Ruleset $accountRuleset -CustomRuleset $accountCustomRuleset
-    if ($zoneAssessment.FullyCovered -and $accountAssessment.SkipCount -eq 0 -and $accountAssessment.CustomSkipCount -eq 0 -and $accountAssessment.CustomExecuteCount -eq 0) {
+    if ($zoneAssessment.FullyCovered -and $accountAssessment.SkipCount -eq 0 -and $accountAssessment.CustomSkipCount -eq 0 -and $accountAssessment.CustomExecuteCount -eq 0 -and $accountAssessment.ConditionalCount -eq 0 -and $accountAssessment.OverrideCount -eq 0) {
         Add-MtTestResultDetail -Result "Zone $($zone.name): zone-level Cloudflare Managed Ruleset has $($zoneAssessment.ExecuteCount) unconditional enabled execute rule(s), no visible skip rules, and no visible overrides."
         return $true
     }

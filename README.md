@@ -19,10 +19,13 @@ Each check's Markdown guide describes its findings, applicability, and remediati
 
 ## Connect and run
 
+Public edge checks skip internal DNS zones because those zones do not serve public HTTP traffic. Install the validated pack before connecting its service in a fresh PowerShell session.
+
 Create an API token with read permissions listed in [discovery and permissions](docs/discovery-permissions.md). Use the narrowest resource scope that still covers the account and every zone you intend to assess. Keep the token out of source files and `maester-config.json`.
 
 ```powershell
 Test-MtPack -Path .
+Install-MtPack . -Scope User
 
 $env:MAESTER_SE_CF_API_APITOKEN = Read-Host 'Cloudflare API token' -MaskInput
 Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = '<32-character-account-id>' }

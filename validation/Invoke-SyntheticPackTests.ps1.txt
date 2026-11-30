@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 $zone1 = '11111111111111111111111111111111'
 $zone2 = '22222222222222222222222222222222'
+$zone3 = '77777777777777777777777777777777'
 $member1 = '33333333333333333333333333333333'
 $member2 = '44444444444444444444444444444444'
 $token1 = '55555555555555555555555555555555'
@@ -40,10 +41,12 @@ function global:Invoke-RestMethod {
     switch -Regex ($path) {
         '^zones$' {
             if ($global:CfScenario -eq 'empty') { $result = @(); $info = @{total_pages=1}; break }
-            $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
-            $id = if ($page -eq 1) { $zone1 } else { $zone2 }
-            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$(if($page -eq 1){'full'}else{'partial'});account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
-            $info = @{total_pages=2}
+            $page = if ($query -match 'page=3(?:&|$)') { 3 } elseif ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'truncated-zone' -and $page -eq 2) { $result=@();$info=@{total_pages=2};break }
+            $id = if ($page -eq 1) { $zone1 } elseif ($page -eq 2) { $zone2 } else { $zone3 }
+            $type = if ($page -eq 1) { 'full' } elseif ($page -eq 2) { 'partial' } else { 'internal' }
+            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
+            $info = @{total_pages=$(if($global:CfScenario -eq 'internal-zone'){3}else{2})}
             break
         }
         '^accounts/[a-f0-9]{32}$' {
@@ -53,8 +56,8 @@ function global:Invoke-RestMethod {
         '/members$' {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
             $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
-            if ($global:CfScenario -eq 'truncated-page' -and $page -eq 2) {
-                $result=@();$info=@{page=2;per_page=1;total_count=3};break
+            if ($global:CfScenario -in 'truncated-page','truncated-final-page' -and $page -eq 2) {
+                $result=@();$info=@{page=2;per_page=1;total_count=$(if($global:CfScenario -eq 'truncated-page'){3}else{2})};break
             }
             $id = if ($page -eq 1) { $member1 } else { $member2 }
             $result = @(@{id=$id;status='accepted';user=@{email="member$page@example.test";two_factor_authentication_enabled=($page -eq 1)}})
@@ -107,7 +110,7 @@ function global:Invoke-RestMethod {
             break
         }
         '^accounts/.*/rulesets/phases/' {
-            $rules = @(@{action='execute';enabled=$true;expression='cf.zone.plan eq "ENT"';action_parameters=@{id=$managedId}})
+            $rules = if ($global:CfScenario -eq 'zone-clean') { @() } else { @(@{action='execute';enabled=$true;expression='cf.zone.plan eq "ENT"';action_parameters=@{id=$managedId}}) }
             if ($global:CfScenario -eq 'account-managed-skip') {
                 $rules = @(@{action='skip';enabled=$true;expression='true';action_parameters=@{rulesets=@{$managedId=@()}}}) + $rules
             }
@@ -137,7 +140,7 @@ try {
     $validation = Test-MtPack -Path $packPath
     if (-not $validation.IsValid) { throw 'Pack validation failed.' }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
-    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'policy', 'waf-absent', 'waf-skips', 'account-managed-skip', 'custom-execute', 'sso', 'filters') {
+    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'truncated-final-page', 'truncated-zone', 'internal-zone', 'zone-clean', 'policy', 'waf-absent', 'waf-skips', 'account-managed-skip', 'custom-execute', 'sso', 'filters') {
         $global:CfScenario = $scenario
         $global:CfCalls = @{}
         Write-Host "Running synthetic scenario: $scenario"
@@ -170,8 +173,7 @@ try {
             Assert-Result $rows MP.SE.CF.1010 Passed 1
             Assert-Result $rows MP.SE.CF.1010 Investigate 1
             Assert-Result $rows MP.SE.CF.1011 Investigate
-            Assert-Result $rows MP.SE.CF.1012 Passed
-            Assert-Result $rows MP.SE.CF.1012 Investigate
+            Assert-Result $rows MP.SE.CF.1012 Investigate 2
             if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=1&per_page=50"] -ne 1) {
                 throw 'Zone discovery was not cached across tests.'
             }
@@ -183,10 +185,21 @@ try {
             Assert-Result $rows MP.SE.CF.1006 Passed
         } elseif ($scenario -eq 'api-error') {
             Assert-Result $rows MP.SE.CF.1006 Error
-        } elseif ($scenario -eq 'truncated-page') {
+        } elseif ($scenario -in 'truncated-page','truncated-final-page') {
             Assert-Result $rows MP.SE.CF.1007 Error
             if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1007.*' }).Count) { throw 'A truncated member inventory produced partial result rows.' }
             Assert-Result $rows MP.SE.CF.1006 Passed
+        } elseif ($scenario -eq 'truncated-zone') {
+            Assert-Result $rows MP.SE.CF.1001 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1001.*' }).Count) { throw 'A truncated zone inventory produced partial result rows.' }
+        } elseif ($scenario -eq 'internal-zone') {
+            foreach ($id in 'MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1012') { Assert-Result $rows $id Skipped 1 }
+            Assert-Result $rows MP.SE.CF.1005 Skipped 2
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone3 -and $_ -match '/(settings|rulesets)' }).Count) { throw 'Internal zone received an inapplicable settings or WAF request.' }
+        } elseif ($scenario -eq 'zone-clean') {
+            Assert-Result $rows MP.SE.CF.1012 Passed
+            Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-Result $rows MP.SE.CF.1011 Skipped
         } elseif ($scenario -eq 'policy') {
             Assert-Result $rows MP.SE.CF.1009 Failed
             Assert-Result $rows MP.SE.CF.1010 Failed

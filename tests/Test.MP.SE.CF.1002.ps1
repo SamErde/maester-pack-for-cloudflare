@@ -22,6 +22,10 @@ function Test-CfOriginTlsMode {
     [OutputType([bool])]
     param($Instance)
 
+    if ($Instance.Data.type -eq 'internal') {
+        Add-MtTestResultDetail -Result "Zone $($Instance.Data.name) is an internal DNS zone; public origin TLS settings do not apply." -SkippedBecause NotApplicable
+        return
+    }
     $value = Get-CfZoneSetting -ZoneId $Instance.Id -SettingId 'ssl'
     if ($value -notin 'off', 'flexible', 'full', 'strict', 'origin_pull') { throw "Unexpected origin SSL/TLS mode '$value'." }
 

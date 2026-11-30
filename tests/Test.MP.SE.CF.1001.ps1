@@ -22,6 +22,10 @@ function Test-CfHttpsRedirectSetting {
     [OutputType([bool])]
     param($Instance)
 
+    if ($Instance.Data.type -eq 'internal') {
+        Add-MtTestResultDetail -Result "Zone $($Instance.Data.name) is an internal DNS zone; public HTTPS redirect settings do not apply." -SkippedBecause NotApplicable
+        return
+    }
     $value = Get-CfZoneSetting -ZoneId $Instance.Id -SettingId 'always_use_https'
     if ($value -notin 'on', 'off') { throw "Unexpected Always Use HTTPS value '$value'." }
 

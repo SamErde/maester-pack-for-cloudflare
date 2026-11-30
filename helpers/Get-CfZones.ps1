@@ -29,9 +29,9 @@ function Get-CfZones {
                 $zones.Add($zone)
             }
         }
+        if ($page -gt 1 -and @($response.result).Count -eq 0) { throw 'Cloudflare returned an empty zone page before completing the inventory.' }
         if ($response.result_info.total_pages) {
             if ($page -ge [int]$response.result_info.total_pages) { break }
-            if (@($response.result).Count -eq 0) { throw 'Cloudflare returned an empty zone page before the end of the inventory.' }
         } elseif (@($response.result).Count -lt 50) {
             break
         }

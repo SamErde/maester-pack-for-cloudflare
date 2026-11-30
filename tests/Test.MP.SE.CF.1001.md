@@ -1,4 +1,4 @@
-For each discovered zone, Cloudflare's Always Use HTTPS setting should be `on`. This reads the zone setting; it does not test live redirects or hostname-specific behavior.
+For each discovered public zone, Cloudflare's Always Use HTTPS setting should be `on`. Internal DNS zones are not applicable because they do not serve public HTTP traffic. This reads the zone setting; it does not test live redirects or hostname-specific behavior.
 
 #### Remediation action
 
