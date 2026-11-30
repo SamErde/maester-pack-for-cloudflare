@@ -30,6 +30,11 @@ function Test-CfR2CustomDomains {
     $accountId = (Get-MtConnectionState).AccountId
     $result = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/r2/buckets/$($bucket.Name)/domains/custom" -Jurisdiction $bucket.Jurisdiction
     if ($null -eq $result.domains) { throw 'Cloudflare did not return the R2 custom domains list.' }
+    foreach ($domain in @($result.domains)) {
+        if ($null -eq $domain -or $domain.enabled -isnot [bool]) {
+            throw "Cloudflare did not return a valid enabled state for an R2 custom domain on bucket $($bucket.Name)."
+        }
+    }
     $enabled = @($result.domains | Where-Object { $_.enabled -eq $true })
     $names = @($enabled | ForEach-Object { [string]$_.domain })
     $detail = "R2 bucket $($bucket.Name) ($($bucket.Jurisdiction)): $($enabled.Count) enabled custom domain(s)$(if ($names.Count) { ': ' + ($names -join ', ') }); total configured = $(@($result.domains).Count)."

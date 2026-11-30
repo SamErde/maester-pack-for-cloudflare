@@ -35,6 +35,13 @@ function Test-CfZoneManagedWaf {
         Add-MtTestResultDetail -Result "Zone $($zone.name) is on a Free plan. The Cloudflare Managed Ruleset is not available on this plan; assess the Free Managed Ruleset separately." -SkippedBecause NotApplicable
         return
     }
+    if ([string]::IsNullOrWhiteSpace([string]$zone.status)) {
+        throw "Cloudflare did not return the status of zone $($zone.name)."
+    }
+    if ($zone.status -ne 'active') {
+        Add-MtTestResultDetail -Result "Zone $($zone.name) has status $($zone.status). Cloudflare application services, including WAF protection, require an active zone."
+        return $false
+    }
     $zoneRuleset = Invoke-CloudflareAPIRequest -Path "zones/$($zone.id)/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
     $zoneCustomRuleset = Invoke-CloudflareAPIRequest -Path "zones/$($zone.id)/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     $accountId = (Get-MtConnectionState).AccountId

@@ -21,6 +21,16 @@ function Assert-Result {
     }
 }
 
+function Assert-ScenarioShape {
+    param($Rows, [int]$ExpectedCount, [string[]]$ExpectedErrors = @())
+    if (@($Rows).Count -ne $ExpectedCount) { throw "Expected $ExpectedCount result rows; got $(@($Rows).Count)." }
+    $actualErrors = @($Rows | Where-Object Result -eq Error | ForEach-Object { $_.Id -replace '^(MP\.SE\.CF\.\d{4}).*$', '$1' } | Sort-Object)
+    $wantedErrors = @($ExpectedErrors | Sort-Object)
+    if (($actualErrors -join ',') -ne ($wantedErrors -join ',')) {
+        throw "Expected error IDs [$($wantedErrors -join ',')]; got [$($actualErrors -join ',')]."
+    }
+}
+
 function global:Invoke-RestMethod {
     [CmdletBinding()]
     param($Method, [uri]$Uri, $Headers, $TimeoutSec)
@@ -34,6 +44,13 @@ function global:Invoke-RestMethod {
     $info = $null
     if ($global:CfScenario -eq 'api-error' -and $path -eq "accounts/$accountId") { throw 'Synthetic Cloudflare API failure.' }
     if ($global:CfScenario -eq 'permissions' -and $path -match '/(members|tokens|r2/buckets)') { throw 'Synthetic permission denial.' }
+    if ($global:CfScenario -eq 'http-403' -and $path -eq "accounts/$accountId/members") {
+        $forbidden = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden)
+        $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic forbidden', $forbidden)
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'SyntheticForbidden', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"errors":[{"code":10000,"message":"secret fixture text"}]}')
+        throw $record
+    }
     if ($global:CfScenario -eq 'waf-absent' -and $path -match '/rulesets/phases/') {
         $notFound = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)
         throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('not found', $notFound)
@@ -45,7 +62,8 @@ function global:Invoke-RestMethod {
             if ($global:CfScenario -eq 'truncated-zone' -and $page -eq 2) { $result=@();$info=@{total_pages=2};break }
             $id = if ($page -eq 1) { $zone1 } elseif ($page -eq 2) { $zone2 } else { $zone3 }
             $type = if ($page -eq 1) { 'full' } elseif ($page -eq 2) { 'partial' } else { 'internal' }
-            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;paused=($global:CfScenario -eq 'paused-zone' -and $page -eq 1);account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
+            $zoneStatus = if ($page -eq 1 -and $global:CfScenario -eq 'pending-zone') { 'pending' } elseif ($page -eq 1 -and $global:CfScenario -eq 'moved-zone') { 'moved' } elseif ($page -eq 1 -and $global:CfScenario -eq 'missing-status-zone') { $null } else { 'active' }
+            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;status=$zoneStatus;paused=($global:CfScenario -eq 'paused-zone' -and $page -eq 1);account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
             $info = @{total_pages=$(if($global:CfScenario -eq 'internal-zone'){3}else{2})}
             break
         }
@@ -56,6 +74,11 @@ function global:Invoke-RestMethod {
         '/members$' {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
             $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'count-only-truncated') {
+                $result=@(@{id=$member1;status='accepted';user=@{email='member1@example.test';two_factor_authentication_enabled=$true}})
+                $info=@{total_count=2}
+                break
+            }
             if ($global:CfScenario -in 'truncated-page','truncated-final-page' -and $page -eq 2) {
                 $result=@();$info=@{page=2;per_page=1;total_count=$(if($global:CfScenario -eq 'truncated-page'){3}else{2})};break
             }
@@ -87,7 +110,10 @@ function global:Invoke-RestMethod {
         }
         '/domains/custom$' {
             if ($path -match 'second-bucket') {
-                $result=[pscustomobject]@{domains=[object[]]@(@{domain='assets.example.test';enabled=$true})}
+                $domain = @{domain='assets.example.test';enabled=$true}
+                if ($global:CfScenario -eq 'r2-malformed') { $domain.Remove('enabled') }
+                if ($global:CfScenario -eq 'r2-unknown') { $domain.enabled = 'unknown' }
+                $result=[pscustomobject]@{domains=[object[]]@($domain)}
             } else {
                 $result=[pscustomobject]@{domains=[object[]]@()}
             }
@@ -140,7 +166,30 @@ try {
     $validation = Test-MtPack -Path $packPath
     if (-not $validation.IsValid) { throw 'Pack validation failed.' }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
-    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'truncated-final-page', 'truncated-zone', 'internal-zone', 'zone-clean', 'paused-zone', 'policy', 'waf-absent', 'waf-skips', 'account-managed-skip', 'custom-execute', 'sso', 'filters') {
+    $scenarios = @(
+        'baseline', 'permissions', 'empty', 'api-error', 'http-403', 'truncated-page',
+        'truncated-final-page', 'count-only-truncated', 'truncated-zone', 'internal-zone',
+        'zone-clean', 'paused-zone', 'pending-zone', 'moved-zone', 'missing-status-zone',
+        'r2-malformed', 'r2-unknown', 'policy', 'waf-absent', 'waf-skips',
+        'account-managed-skip', 'custom-execute', 'sso', 'filters'
+    )
+    $expectedRowCounts = @{
+        baseline=22; permissions=18; empty=12; 'api-error'=22; 'http-403'=21
+        'truncated-page'=21; 'truncated-final-page'=21; 'count-only-truncated'=21; 'truncated-zone'=16
+        'internal-zone'=28; 'zone-clean'=22; 'paused-zone'=22; 'pending-zone'=22; 'moved-zone'=22; 'missing-status-zone'=22
+        'r2-malformed'=22; 'r2-unknown'=22; policy=4; 'waf-absent'=22; 'waf-skips'=22
+        'account-managed-skip'=22; 'custom-execute'=22; sso=3; filters=14
+    }
+    $expectedErrors = @{
+        permissions=@('MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010')
+        'api-error'=@('MP.SE.CF.1006'); 'http-403'=@('MP.SE.CF.1007')
+        'truncated-page'=@('MP.SE.CF.1007'); 'truncated-final-page'=@('MP.SE.CF.1007')
+        'count-only-truncated'=@('MP.SE.CF.1007')
+        'truncated-zone'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'r2-malformed'=@('MP.SE.CF.1010'); 'r2-unknown'=@('MP.SE.CF.1010')
+        'missing-status-zone'=@('MP.SE.CF.1012')
+    }
+    foreach ($scenario in $scenarios) {
         $global:CfScenario = $scenario
         $global:CfCalls = @{}
         Write-Host "Running synthetic scenario: $scenario"
@@ -161,14 +210,18 @@ try {
             $rows = @(Invoke-MtTest -Path $packPath)
         }
         $rows | Where-Object Result -eq Error | ForEach-Object { Write-Host "ERROR $($_.Id): $($_.ErrorRecord)" }
+        Assert-ScenarioShape $rows $expectedRowCounts[$scenario] $expectedErrors[$scenario]
         if ($scenario -eq 'baseline') {
             Assert-Result $rows MP.SE.CF.1001 Passed 2
+            foreach ($id in 'MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004') { Assert-Result $rows $id Passed 2 }
+            Assert-Result $rows MP.SE.CF.1005 Passed
             Assert-Result $rows MP.SE.CF.1005 Skipped 1
             Assert-Result $rows MP.SE.CF.1006 Passed
             Assert-Result $rows MP.SE.CF.1007 Passed
             Assert-Result $rows MP.SE.CF.1007 Failed
             Assert-Result $rows MP.SE.CF.1008 Passed
             Assert-Result $rows MP.SE.CF.1008 Failed
+            Assert-Result $rows MP.SE.CF.1009 Passed
             Assert-Result $rows MP.SE.CF.1009 Investigate 1
             Assert-Result $rows MP.SE.CF.1010 Passed 1
             Assert-Result $rows MP.SE.CF.1010 Investigate 1
@@ -185,7 +238,14 @@ try {
             Assert-Result $rows MP.SE.CF.1006 Passed
         } elseif ($scenario -eq 'api-error') {
             Assert-Result $rows MP.SE.CF.1006 Error
-        } elseif ($scenario -in 'truncated-page','truncated-final-page') {
+            if (@($rows | Where-Object Id -eq MP.SE.CF.1006)[0].ReasonDetail -notmatch 'cause type: RuntimeException') { throw 'Transport cause type was not retained.' }
+        } elseif ($scenario -eq 'http-403') {
+            Assert-Result $rows MP.SE.CF.1007 Error
+            $reason = [string]@($rows | Where-Object Id -eq MP.SE.CF.1007)[0].ReasonDetail
+            if ($reason -notmatch 'HTTP 403' -or $reason -notmatch 'Cloudflare error code: 10000' -or $reason -match 'secret fixture text') {
+                throw 'HTTP permission diagnostic omitted safe details or exposed the raw API message.'
+            }
+        } elseif ($scenario -in 'truncated-page','truncated-final-page','count-only-truncated') {
             Assert-Result $rows MP.SE.CF.1007 Error
             if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1007.*' }).Count) { throw 'A truncated member inventory produced partial result rows.' }
             Assert-Result $rows MP.SE.CF.1006 Passed
@@ -204,6 +264,16 @@ try {
             Assert-Result $rows MP.SE.CF.1012 Failed
             Assert-Result $rows MP.SE.CF.1012 Investigate
             if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Paused zone received an unnecessary WAF request.' }
+        } elseif ($scenario -in 'pending-zone','moved-zone') {
+            Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Inactive zone received an unnecessary WAF request.' }
+        } elseif ($scenario -eq 'missing-status-zone') {
+            Assert-Result $rows MP.SE.CF.1012 Error
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+        } elseif ($scenario -in 'r2-malformed','r2-unknown') {
+            Assert-Result $rows MP.SE.CF.1010 Error
+            Assert-Result $rows MP.SE.CF.1010 Passed
         } elseif ($scenario -eq 'policy') {
             Assert-Result $rows MP.SE.CF.1009 Failed
             Assert-Result $rows MP.SE.CF.1010 Failed

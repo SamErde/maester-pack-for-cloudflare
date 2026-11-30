@@ -23,7 +23,7 @@ Cloudflare's permission names may vary in the token UI. The listed permissions a
 | Account managed WAF | `GET /accounts/{id}/rulesets/phases/http_request_firewall_managed/entrypoint` | Account WAF Read or Account Rulesets Read |
 | Zone managed WAF | `GET /zones/{id}/rulesets/phases/http_request_firewall_managed/entrypoint` | Zone WAF Read |
 
-For API token inventory, Cloudflare documents that a token limited to `list_self` can see only the tokens it created; the pack cannot assert complete inventory from that view. Missing account WAF permission can prevent a zone row from establishing whether an account-level deployment applies. A 404 from a WAF phase entry point is treated as absent configuration; 401/403 and other API failures are errors.
+For API token inventory, Cloudflare documents that a token limited to `list_self` can see only the tokens it created; the pack cannot assert complete inventory from that view. Missing account WAF permission can prevent a zone row from establishing whether an account-level deployment applies. A 404 from a WAF phase entry point is treated as absent configuration; 401/403 and other API failures are errors. Transport errors report the HTTP status, a numeric Cloudflare error code when available, or the exception type; raw API messages and response bodies are not placed in result details.
 
 ## Interpretation
 

@@ -60,18 +60,31 @@ function Invoke-CloudflareAPIRequest {
         try {
             $response = Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 30 -ErrorAction Stop
         } catch {
+            $failure = $_
             $status = $null
-            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
-                $status = [int]$_.Exception.Response.StatusCode
+            if ($failure.Exception.Response -and $failure.Exception.Response.StatusCode) {
+                $status = [int]$failure.Exception.Response.StatusCode
             }
             if ($status -eq 404 -and $AllowNotFound) {
                 $response = [pscustomobject]@{ success = $true; result = $null }
             } else {
-            if ($status -eq 401 -or $status -eq 403) {
-                throw "Cloudflare API GET returned HTTP $status for $pathOnly. Check the token's read permissions for this check."
-            }
-            if ($status) { throw "Cloudflare API GET returned HTTP $status for $pathOnly." }
-            throw "Cloudflare API GET failed for $pathOnly."
+                $apiCode = $null
+                if ($failure.ErrorDetails.Message) {
+                    try {
+                        $errorBody = $failure.ErrorDetails.Message | ConvertFrom-Json -ErrorAction Stop
+                        $candidate = @($errorBody.errors)[0].code
+                        if ($null -ne $candidate -and [string]$candidate -match '^[0-9]{1,8}$') { $apiCode = [string]$candidate }
+                    } catch { }
+                }
+                $detail = if ($status) {
+                    "Cloudflare API GET returned HTTP $status for $pathOnly."
+                } else {
+                    $causeType = $failure.Exception.GetType().Name -replace '[^A-Za-z0-9]', ''
+                    "Cloudflare API GET failed for $pathOnly (cause type: $causeType)."
+                }
+                if ($apiCode) { $detail += " Cloudflare error code: $apiCode." }
+                if ($status -eq 401 -or $status -eq 403) { $detail += " Check the token's read permissions for this check." }
+                throw [System.Exception]::new($detail, $failure.Exception)
             }
         }
         if ($response.success -ne $true -or ($null -eq $response.result -and -not $AllowNotFound)) {

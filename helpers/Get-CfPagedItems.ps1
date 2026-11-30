@@ -27,6 +27,7 @@ function Get-CfPagedItems {
                 return $allItems.ToArray()
             }
         } elseif ($items.Count -lt 50) {
+            if ($null -ne $response.result_info.total_count -and $allItems.Count -lt [int]$response.result_info.total_count) { throw "Cloudflare returned fewer items than total_count for $Path." }
             return $allItems.ToArray()
         }
         if ($page -eq 1000) { throw "Cloudflare pagination exceeded 1000 pages for $Path." }
