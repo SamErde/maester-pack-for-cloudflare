@@ -16,6 +16,7 @@
     "helpers"
   ],
   "Banner": "assets/banner.jpg",
+  "Guide": "maester-pack.guide.json",
   "Settings": {
     "SeCf.DashboardSsoEnforced": { "Type": "bool", "Default": false, "Description": "Set true only when dashboard SSO is enforced for the account members being assessed." },
     "SeCf.TokenMaxLifetimeDays": { "Type": "int", "Default": 365, "Description": "Maximum allowed lifetime in days for an active account-owned API token." },
