@@ -126,6 +126,7 @@ function global:Invoke-RestMethod {
 
 try {
     $packPath = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
+    $previousApiToken = [Environment]::GetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', 'Process')
     $validation = Test-MtPack -Path $packPath
     if (-not $validation.IsValid) { throw 'Pack validation failed.' }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
@@ -134,6 +135,10 @@ try {
         $global:CfCalls = @{}
         Write-Host "Running synthetic scenario: $scenario"
         $serviceSetting = @{AccountId=$accountId;ApiToken='synthetic-token'}
+        if ($scenario -eq 'baseline') {
+            $env:MAESTER_SE_CF_API_APITOKEN = 'synthetic-token'
+            $serviceSetting.Remove('ApiToken')
+        }
         if ($scenario -eq 'filters') { $serviceSetting.ZoneId=$zone1; $serviceSetting.BucketName='first-bucket' }
         Connect-Maester -Service SE.CF.Api -ServiceSetting $serviceSetting | Out-Null
         if ($scenario -eq 'policy') {
@@ -194,9 +199,11 @@ try {
         }
         Write-Output "$scenario : $($rows.Count) Maester result rows validated"
         Disconnect-Maester | Out-Null
+        if ($scenario -eq 'baseline') { Remove-Item Env:MAESTER_SE_CF_API_APITOKEN }
     }
 } finally {
     Disconnect-Maester -ErrorAction SilentlyContinue | Out-Null
+    [Environment]::SetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', $previousApiToken, 'Process')
     Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
     Remove-Variable CfScenario -Scope Global -ErrorAction SilentlyContinue
     Remove-Variable CfCalls -Scope Global -ErrorAction SilentlyContinue
