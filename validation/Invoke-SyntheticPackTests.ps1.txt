@@ -52,9 +52,12 @@ function global:Invoke-RestMethod {
         '/members$' {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
             $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'truncated-page' -and $page -eq 2) {
+                $result=@();$info=@{page=2;per_page=1;total_count=3};break
+            }
             $id = if ($page -eq 1) { $member1 } else { $member2 }
             $result = @(@{id=$id;status='accepted';user=@{email="member$page@example.test";two_factor_authentication_enabled=($page -eq 1)}})
-            $info=@{page=$page;per_page=1;total_count=2}
+            $info=@{page=$page;per_page=1;total_count=$(if($global:CfScenario -eq 'truncated-page'){3}else{2})}
             break
         }
         '/tokens$' {
@@ -126,7 +129,7 @@ try {
     $validation = Test-MtPack -Path $packPath
     if (-not $validation.IsValid) { throw 'Pack validation failed.' }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
-    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'policy', 'waf-absent', 'waf-skips', 'sso', 'filters') {
+    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'policy', 'waf-absent', 'waf-skips', 'sso', 'filters') {
         $global:CfScenario = $scenario
         $global:CfCalls = @{}
         Write-Host "Running synthetic scenario: $scenario"
@@ -168,6 +171,10 @@ try {
             Assert-Result $rows MP.SE.CF.1006 Passed
         } elseif ($scenario -eq 'api-error') {
             Assert-Result $rows MP.SE.CF.1006 Error
+        } elseif ($scenario -eq 'truncated-page') {
+            Assert-Result $rows MP.SE.CF.1007 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1007.*' }).Count) { throw 'A truncated member inventory produced partial result rows.' }
+            Assert-Result $rows MP.SE.CF.1006 Passed
         } elseif ($scenario -eq 'policy') {
             Assert-Result $rows MP.SE.CF.1009 Failed
             Assert-Result $rows MP.SE.CF.1010 Failed

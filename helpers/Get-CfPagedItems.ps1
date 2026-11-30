@@ -10,16 +10,19 @@ function Get-CfPagedItems {
     )
 
     $separator = if ($Path.Contains('?')) { '&' } else { '?' }
+    $allItems = [System.Collections.Generic.List[object]]::new()
     for ($page = 1; $page -le 1000; $page++) {
         $response = Invoke-CloudflareAPIRequest -Path "$Path${separator}page=$page&per_page=50" -IncludeEnvelope
         $items = @($response.result)
-        foreach ($item in $items) { if ($null -ne $item) { $item } }
+        foreach ($item in $items) { if ($null -ne $item) { $allItems.Add($item) } }
         if ($response.result_info.total_pages) {
-            if ($page -ge [int]$response.result_info.total_pages) { return }
+            if ($page -ge [int]$response.result_info.total_pages) { return $allItems.ToArray() }
+            if ($items.Count -eq 0) { throw "Cloudflare returned an empty page before the end of $Path." }
         } elseif ($null -ne $response.result_info.total_count -and $response.result_info.per_page) {
-            if ($page * [int]$response.result_info.per_page -ge [int]$response.result_info.total_count) { return }
+            if ($page * [int]$response.result_info.per_page -ge [int]$response.result_info.total_count) { return $allItems.ToArray() }
+            if ($items.Count -eq 0) { throw "Cloudflare returned an empty page before the end of $Path." }
         } elseif ($items.Count -lt 50) {
-            return
+            return $allItems.ToArray()
         }
         if ($page -eq 1000) { throw "Cloudflare pagination exceeded 1000 pages for $Path." }
     }
