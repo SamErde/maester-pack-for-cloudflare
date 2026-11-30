@@ -14,6 +14,7 @@ function Get-CfPagedItems {
     $separator = if ($Path.Contains('?')) { '&' } else { '?' }
     $allItems = [System.Collections.Generic.List[object]]::new()
     $announcedPages = $null
+    $announcedTotal = $null
     for ($page = 1; $page -le 1000; $page++) {
         $response = Invoke-CloudflareAPIRequest -Path "$Path${separator}page=$page&per_page=50" -IncludeEnvelope
         $items = @($response.result)
@@ -35,23 +36,31 @@ function Get-CfPagedItems {
             if ($null -ne $announcedPages -and $announcedPages -ne [int]$response.result_info.total_pages) { throw "Cloudflare changed the total page count for $Path." }
             $announcedPages = [int]$response.result_info.total_pages
         }
+        if (-not $TotalCountIsUnfiltered -and $null -ne $response.result_info.total_count) {
+            $currentTotal = [int]$response.result_info.total_count
+            if ($null -ne $announcedTotal -and $announcedTotal -ne $currentTotal) { throw "Cloudflare changed the reported total count for $Path." }
+            $announcedTotal = $currentTotal
+        }
+        if (-not $TotalCountIsUnfiltered -and $null -ne $announcedTotal -and $allItems.Count -gt $announcedTotal) {
+            throw "Cloudflare returned more items than total_count for $Path."
+        }
         if ($items.Count -eq 0 -and $page -gt 1 -and -not $TotalCountIsUnfiltered -and
             (($null -ne $announcedPages -and $announcedPages -ge $page) -or
-             ($null -ne $response.result_info.total_count -and $allItems.Count -lt [int]$response.result_info.total_count))) {
+             ($null -ne $announcedTotal -and $allItems.Count -lt $announcedTotal))) {
             throw "Cloudflare returned an empty page before completing $Path."
         }
         if (-not $TotalCountIsUnfiltered -and $null -ne $announcedPages) {
             if ($page -ge $announcedPages) {
-                if ($null -ne $response.result_info.total_count -and $allItems.Count -lt [int]$response.result_info.total_count) { throw "Cloudflare returned fewer items than total_count for $Path." }
+                if ($null -ne $announcedTotal -and $allItems.Count -lt $announcedTotal) { throw "Cloudflare returned fewer items than total_count for $Path." }
                 return $allItems.ToArray()
             }
-        } elseif (-not $TotalCountIsUnfiltered -and $null -ne $response.result_info.total_count -and $response.result_info.per_page) {
-            if ($page * [int]$response.result_info.per_page -ge [int]$response.result_info.total_count) {
-                if ($allItems.Count -lt [int]$response.result_info.total_count) { throw "Cloudflare returned fewer items than total_count for $Path." }
+        } elseif (-not $TotalCountIsUnfiltered -and $null -ne $announcedTotal -and $response.result_info.per_page) {
+            if ($page * [int]$response.result_info.per_page -ge $announcedTotal) {
+                if ($allItems.Count -lt $announcedTotal) { throw "Cloudflare returned fewer items than total_count for $Path." }
                 return $allItems.ToArray()
             }
-        } elseif ($items.Count -lt $pageSize) {
-            if (-not $TotalCountIsUnfiltered -and $null -ne $response.result_info.total_count -and $allItems.Count -lt [int]$response.result_info.total_count) { throw "Cloudflare returned fewer items than total_count for $Path." }
+        } elseif ($items.Count -eq 0 -or (-not $TotalCountIsUnfiltered -and $items.Count -lt $pageSize)) {
+            if (-not $TotalCountIsUnfiltered -and $null -ne $announcedTotal -and $allItems.Count -lt $announcedTotal) { throw "Cloudflare returned fewer items than total_count for $Path." }
             return $allItems.ToArray()
         }
         if ($page -eq 1000) { throw "Cloudflare pagination exceeded 1000 pages for $Path." }

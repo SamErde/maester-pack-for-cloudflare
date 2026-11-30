@@ -101,6 +101,18 @@ function global:Invoke-RestMethod {
                 $info = $null
                 break
             }
+            if ($global:CfScenario -eq 'member-dropped-total') {
+                if ($page -eq 1) {
+                    $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);status='accepted';user=@{email="member$($_)@example.test";two_factor_authentication_enabled=$true}} })
+                    $info = @{page=1;per_page=50;total_count=100}
+                } else { $result = [object[]]@(); $info = $null }
+                break
+            }
+            if ($global:CfScenario -eq 'member-overcount') {
+                $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);status='accepted';user=@{email="member$($_)@example.test";two_factor_authentication_enabled=$true}} })
+                $info = @{page=1;count=50;per_page=50;total_count=1}
+                break
+            }
             if ($global:CfScenario -eq 'count-only-truncated') {
                 $result=@(@{id=$member1;status='accepted';user=@{email='member1@example.test';two_factor_authentication_enabled=$true}})
                 $info=@{total_count=2}
@@ -116,7 +128,16 @@ function global:Invoke-RestMethod {
         }
         '/tokens$' {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
-            $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            $page = if ($query -match '(?:^|&)page=(\d+)(?:&|$)') { [int]$Matches[1] } else { 1 }
+            if ($page -gt 2 -or ($page -gt 1 -and $global:CfScenario -notin 'token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page','token-short-nonterminal')) {
+                $result = [object[]]@(); $info = $null; break
+            }
+            if ($global:CfScenario -eq 'token-short-nonterminal') {
+                $number = if ($page -eq 1) { 1 } else { 2 }
+                $result = @(@{id=('{0:x32}' -f $number);name="token$number";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')})
+                $info = $null
+                break
+            }
             if ($global:CfScenario -eq 'token-count-short') {
                 $result = @((1..10) | ForEach-Object { @{id=('{0:x32}' -f $_);name="token$_";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')} })
                 $info = @{page=1;count=50;per_page=50;total_count=10}
@@ -129,7 +150,8 @@ function global:Invoke-RestMethod {
                 elseif ($global:CfScenario -eq 'token-server-page-size') { $numbers = 21..30 }
                 else { $numbers = @() }
                 if ($numbers.Count) { $result = @($numbers | ForEach-Object {
-                    @{id=('{0:x32}' -f $_);name="token$_";status=$(if($_ -gt $pageSize){'expired'}else{'active'});issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')}
+                    $expiry = if ($_ -gt $pageSize) { $global:CfFixtureNow.AddDays(-1) } else { $global:CfFixtureNow.AddDays(60) }
+                    @{id=('{0:x32}' -f $_);name="token$_";status=$(if($_ -gt $pageSize){'expired'}else{'active'});issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$expiry.ToString('o')}
                 }) } else { $result = [object[]]@() }
                 $reportedPage = if ($global:CfScenario -eq 'token-wrong-page' -and $page -eq 2) { 3 } else { $page }
                 $info = @{page=$reportedPage;count=@($result).Count;per_page=$pageSize;total_count=$pageSize}
@@ -240,7 +262,7 @@ try {
         'token-filtered-extra', 'token-boundary', 'token-server-page-size', 'r2-missing-buckets', 'r2-missing-total',
         'r2-short-total', 'r2-changing-total', 'r2-cursor-cycle', 'r2-empty-intermediate',
         'r2-wrong-jurisdiction', 'zone-duplicate', 'zone-server-page-size', 'token-wrong-page',
-        'token-count-short', 'r2-case-distinct-cursors'
+        'token-count-short', 'r2-case-distinct-cursors', 'member-dropped-total', 'token-short-nonterminal', 'member-overcount'
     )
     $expectedRowCounts = @{
         baseline=22; permissions=18; empty=12; 'api-error'=22; 'http-403'=21
@@ -253,12 +275,15 @@ try {
         'r2-short-total'=20; 'r2-changing-total'=20; 'r2-cursor-cycle'=20; 'r2-empty-intermediate'=22
         'r2-wrong-jurisdiction'=20
         'zone-duplicate'=16; 'zone-server-page-size'=6; 'token-wrong-page'=1; 'token-count-short'=1; 'r2-case-distinct-cursors'=24
+        'member-dropped-total'=1; 'token-short-nonterminal'=2; 'member-overcount'=1
     }
     $expectedErrors = @{
         permissions=@('MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010')
         'api-error'=@('MP.SE.CF.1006'); 'http-403'=@('MP.SE.CF.1007')
         'truncated-page'=@('MP.SE.CF.1007'); 'truncated-final-page'=@('MP.SE.CF.1007')
         'count-only-truncated'=@('MP.SE.CF.1007')
+        'member-dropped-total'=@('MP.SE.CF.1007')
+        'member-overcount'=@('MP.SE.CF.1007')
         'truncated-zone'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
         'r2-malformed'=@('MP.SE.CF.1010'); 'r2-unknown'=@('MP.SE.CF.1010')
         'missing-status-zone'=@('MP.SE.CF.1012')
@@ -290,8 +315,8 @@ try {
         } elseif ($scenario -eq 'sso') {
             $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006 -Parameter @{DashboardSsoEnforced=$true})
             $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1007 -Parameter @{DashboardSsoEnforced=$true})
-        } elseif ($scenario -in 'zone-boundary','zone-server-page-size','member-boundary','token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page','token-count-short') {
-            $testId = if ($scenario -in 'zone-boundary','zone-server-page-size') { 'MP.SE.CF.1001' } elseif ($scenario -eq 'member-boundary') { 'MP.SE.CF.1007' } else { 'MP.SE.CF.1008' }
+        } elseif ($scenario -in 'zone-boundary','zone-server-page-size','member-boundary','member-dropped-total','member-overcount','token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page','token-count-short','token-short-nonterminal') {
+            $testId = if ($scenario -in 'zone-boundary','zone-server-page-size') { 'MP.SE.CF.1001' } elseif ($scenario -in 'member-boundary','member-dropped-total','member-overcount') { 'MP.SE.CF.1007' } else { 'MP.SE.CF.1008' }
             $rows = @(Invoke-MtTest -Path $packPath -Id $testId)
         } else {
             $rows = @(Invoke-MtTest -Path $packPath)
@@ -393,6 +418,9 @@ try {
         } elseif ($scenario -eq 'member-boundary') {
             Assert-Result $rows MP.SE.CF.1007 Passed 50
             if ($global:CfCalls["default|accounts/$accountId/members?page=2&per_page=50"] -ne 1) { throw 'Member boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -in 'member-dropped-total','member-overcount') {
+            Assert-Result $rows MP.SE.CF.1007 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1007.*' }).Count) { throw 'Member inventory with a contradictory total produced partial rows.' }
         } elseif ($scenario -eq 'token-filtered-extra') {
             Assert-Result $rows MP.SE.CF.1008 Passed 50
             Assert-Result $rows MP.SE.CF.1008 Skipped 10
@@ -404,6 +432,9 @@ try {
             Assert-Result $rows MP.SE.CF.1008 Passed 20
             Assert-Result $rows MP.SE.CF.1008 Skipped 10
             if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Token paging ignored the returned page size.' }
+        } elseif ($scenario -eq 'token-short-nonterminal') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 2
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=3&per_page=50"] -ne 1) { throw 'Token paging stopped at a nonterminal short page.' }
         } elseif ($scenario -in 'token-wrong-page','token-count-short') {
             Assert-Result $rows MP.SE.CF.1008 Error
             if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1008.*' }).Count) { throw 'Invalid token page produced partial result rows.' }
