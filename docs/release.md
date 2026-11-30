@@ -1,6 +1,6 @@
 # First release procedure
 
-Issue [#1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) is the release plan. Keep the PR in draft and the repository untagged until these gates are complete:
+Issue [#1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) is the release plan. Keep the repository untagged and the pack unlisted until these gates are complete:
 
 1. `Test-MtPack -Path .` is valid with no errors or warnings on Maester 3.0 stable.
 2. The synthetic `Invoke-MtTest` runner passes, including pagination, cache behavior, missing permissions, empty inventories, API failures, policy outcomes, SSO, and WAF skips/overrides. The pull-request validation workflow is green on the exact release commit.
