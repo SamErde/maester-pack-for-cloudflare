@@ -99,12 +99,18 @@ function global:Invoke-RestMethod {
         '/rulesets/phases/http_request_firewall_custom/entrypoint$' {
             if ($global:CfScenario -eq 'waf-skips' -and $path -match $zone1) {
                 $rules = @(@{action='skip';enabled=$true;expression='true';action_parameters=@{phases=@('http_request_firewall_managed')}})
+            } elseif ($global:CfScenario -eq 'custom-execute' -and $path -match $zone1) {
+                $rules = @(@{action='execute';enabled=$true;expression='true';action_parameters=@{id='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'}})
             } else { $rules = @() }
             $result=@{id='dddddddddddddddddddddddddddddddd';rules=[object[]]$rules}
             break
         }
         '^accounts/.*/rulesets/phases/' {
-            $result=@{id='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';rules=@(@{action='execute';enabled=$true;expression='cf.zone.plan eq "ENT"';action_parameters=@{id=$managedId}})}
+            $rules = @(@{action='execute';enabled=$true;expression='cf.zone.plan eq "ENT"';action_parameters=@{id=$managedId}})
+            if ($global:CfScenario -eq 'account-managed-skip') {
+                $rules = @(@{action='skip';enabled=$true;expression='true';action_parameters=@{rulesets=@{$managedId=@()}}}) + $rules
+            }
+            $result=@{id='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';rules=[object[]]$rules}
             break
         }
         '^zones/.*/rulesets/phases/' {
@@ -130,7 +136,7 @@ try {
     $validation = Test-MtPack -Path $packPath
     if (-not $validation.IsValid) { throw 'Pack validation failed.' }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
-    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'policy', 'waf-absent', 'waf-skips', 'sso', 'filters') {
+    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'policy', 'waf-absent', 'waf-skips', 'account-managed-skip', 'custom-execute', 'sso', 'filters') {
         $global:CfScenario = $scenario
         $global:CfCalls = @{}
         Write-Host "Running synthetic scenario: $scenario"
@@ -188,6 +194,9 @@ try {
             Assert-Result $rows MP.SE.CF.1012 Failed 2
         } elseif ($scenario -eq 'waf-skips') {
             Assert-Result $rows MP.SE.CF.1012 Investigate 2
+        } elseif ($scenario -in 'account-managed-skip', 'custom-execute') {
+            Assert-Result $rows MP.SE.CF.1012 Investigate 2
+            Assert-Result $rows MP.SE.CF.1011 Investigate
         } elseif ($scenario -eq 'sso') {
             Assert-Result $rows MP.SE.CF.1006 Skipped
             Assert-Result $rows MP.SE.CF.1007 Skipped 2

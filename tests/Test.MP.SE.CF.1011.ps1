@@ -21,7 +21,7 @@ function Test-CfAccountManagedWaf {
         return
     }
     $assessment = Get-CfManagedWafAssessment -Ruleset $ruleset -CustomRuleset $customRuleset
-    $detail = "Account $accountId managed WAF: enabled Cloudflare Managed Ruleset execute rules=$($assessment.ExecuteCount), managed-phase skip rules=$($assessment.SkipCount), custom-phase managed WAF skips=$($assessment.CustomSkipCount), conditional execute rules=$($assessment.ConditionalCount), execute rules with overrides=$($assessment.OverrideCount)."
+    $detail = "Account $accountId managed WAF: enabled Cloudflare Managed Ruleset execute rules=$($assessment.ExecuteCount), managed-phase skip rules=$($assessment.SkipCount), custom-phase managed WAF skips=$($assessment.CustomSkipCount), custom ruleset references=$($assessment.CustomExecuteCount), conditional execute rules=$($assessment.ConditionalCount), execute rules with overrides=$($assessment.OverrideCount)."
     if ($assessment.ExecuteCount -eq 0) {
         Add-MtTestResultDetail -Result "$detail No account-level Cloudflare Managed Ruleset is deployed; zone-level deployments are assessed separately." -SkippedBecause NotApplicable
         return

@@ -31,16 +31,15 @@ function Test-CfZoneManagedWaf {
     $zoneCustomRuleset = Invoke-CloudflareAPIRequest -Path "zones/$($zone.id)/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     $accountId = (Get-MtConnectionState).AccountId
     $accountCustomRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
+    $accountRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
     $zoneAssessment = Get-CfManagedWafAssessment -Ruleset $zoneRuleset -CustomRuleset $zoneCustomRuleset
-    $accountCustomAssessment = Get-CfManagedWafAssessment -CustomRuleset $accountCustomRuleset
-    if ($zoneAssessment.FullyCovered -and $accountCustomAssessment.CustomSkipCount -eq 0) {
+    $accountAssessment = Get-CfManagedWafAssessment -Ruleset $accountRuleset -CustomRuleset $accountCustomRuleset
+    if ($zoneAssessment.FullyCovered -and $accountAssessment.SkipCount -eq 0 -and $accountAssessment.CustomSkipCount -eq 0 -and $accountAssessment.CustomExecuteCount -eq 0) {
         Add-MtTestResultDetail -Result "Zone $($zone.name): zone-level Cloudflare Managed Ruleset has $($zoneAssessment.ExecuteCount) unconditional enabled execute rule(s), no visible skip rules, and no visible overrides."
         return $true
     }
 
-    $accountRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
-    $accountAssessment = Get-CfManagedWafAssessment -Ruleset $accountRuleset -CustomRuleset $accountCustomRuleset
-    $detail = "Zone $($zone.name): zone execute=$($zoneAssessment.ExecuteCount), zone managed skips=$($zoneAssessment.SkipCount), zone custom skips=$($zoneAssessment.CustomSkipCount), zone conditional=$($zoneAssessment.ConditionalCount), zone overrides=$($zoneAssessment.OverrideCount); account execute=$($accountAssessment.ExecuteCount), account managed skips=$($accountAssessment.SkipCount), account custom skips=$($accountAssessment.CustomSkipCount), account conditional=$($accountAssessment.ConditionalCount), account overrides=$($accountAssessment.OverrideCount)."
+    $detail = "Zone $($zone.name): zone execute=$($zoneAssessment.ExecuteCount), zone managed skips=$($zoneAssessment.SkipCount), zone custom skips=$($zoneAssessment.CustomSkipCount), zone custom references=$($zoneAssessment.CustomExecuteCount), zone conditional=$($zoneAssessment.ConditionalCount), zone overrides=$($zoneAssessment.OverrideCount); account execute=$($accountAssessment.ExecuteCount), account managed skips=$($accountAssessment.SkipCount), account custom skips=$($accountAssessment.CustomSkipCount), account custom references=$($accountAssessment.CustomExecuteCount), account conditional=$($accountAssessment.ConditionalCount), account overrides=$($accountAssessment.OverrideCount)."
     if ($zoneAssessment.ExecuteCount -eq 0 -and $accountAssessment.ExecuteCount -eq 0) {
         Add-MtTestResultDetail -Result "$detail No enabled Cloudflare Managed Ruleset execute rule was found at either level."
         return $false
