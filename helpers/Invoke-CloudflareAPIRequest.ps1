@@ -1,47 +1,85 @@
 function Invoke-CloudflareAPIRequest {
     <#
     .SYNOPSIS
-    Sends a read-only request to the Cloudflare API for the connected zone.
+    Sends a cached, read-only Cloudflare API request for the connected account.
 
     .DESCRIPTION
-    The path is restricted to this zone's settings and DNSSEC endpoints. This helper
-    returns the API result only after checking the response envelope. It never writes
-    the token to test details or errors.
+    Only the account and its discovered zones can be queried. The full response
+    envelope is available for pagination; the default output is its result. A
+    successful response is cached for the life of the Maester connection.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidatePattern('^zones/[0-9a-fA-F]{32}/(settings/[a-z0-9_]+|dnssec)$')]
-        [string] $Path
+        [string] $Path,
+
+        [switch] $IncludeEnvelope,
+
+        [switch] $AllowNotFound,
+
+        [ValidateSet('default', 'eu', 'us', 'fedramp', 'fedramp-high')]
+        [string] $Jurisdiction = 'default'
     )
 
     $connection = Get-MtConnectionState
     if (-not $connection -or [string]::IsNullOrWhiteSpace($connection.ApiToken)) {
         throw 'Cloudflare is not connected.'
     }
-    if (-not $Path.StartsWith("zones/$($connection.ZoneId)/", [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw 'The Cloudflare API path does not belong to the connected zone.'
+    if ($Path -notmatch '^[A-Za-z0-9/_?&=.%,+-]+$' -or $Path.Contains('..')) {
+        throw 'The Cloudflare API path contains unsupported characters.'
     }
 
-    $uri = 'https://api.cloudflare.com/client/v4/' + $Path
-    $headers = @{ Authorization = "Bearer $($connection.ApiToken)" }
-    try {
-        $response = Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 30 -ErrorAction Stop
-    } catch {
-        $status = $null
-        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
-            $status = [int]$_.Exception.Response.StatusCode
+    $pathOnly = ($Path -split '\?', 2)[0]
+    $hexId = '[0-9a-fA-F]{32}'
+    if ($pathOnly -eq 'zones') {
+        if ($Path -notmatch "(?:^|[?&])account[.]id=$($connection.AccountId)(?:&|$)") {
+            throw 'Zone discovery must be filtered to the connected account.'
         }
-        if ($status) { throw "Cloudflare API GET failed with HTTP $status for $Path." }
-        throw "Cloudflare API GET failed for $Path."
+    } elseif ($pathOnly -match "^accounts/($hexId)(?:/(members|tokens|r2/buckets(?:/[a-z0-9-]+/domains/(?:custom|managed))?|rulesets/(?:phases/http_request_firewall_(?:managed|custom)/entrypoint|$hexId)))?$") {
+        if ($Matches[1] -ine $connection.AccountId) {
+            throw 'The Cloudflare API path does not belong to the connected account.'
+        }
+    } elseif ($pathOnly -match "^zones/($hexId)/(settings/[a-z0-9_]+|dnssec|rulesets/(?:phases/http_request_firewall_(?:managed|custom)/entrypoint|$hexId))$") {
+        if (-not $connection.AllowedZoneIds.ContainsKey($Matches[1])) {
+            throw 'The Cloudflare API path does not belong to a discovered zone in this account.'
+        }
+    } else {
+        throw 'The Cloudflare API path is not an approved read endpoint.'
     }
 
-    if ($response.success -ne $true) {
-        throw "Cloudflare API reported failure for $Path."
+    if ($AllowNotFound -and $pathOnly -notmatch '/rulesets/phases/http_request_firewall_(?:managed|custom)/entrypoint$') {
+        throw 'AllowNotFound is only supported for a WAF phase entry point.'
     }
-    if ($null -eq $response.result) {
-        throw "Cloudflare API returned no result for $Path."
+    $cacheKey = "$Jurisdiction|$Path"
+    if ($connection.ResponseCache.ContainsKey($cacheKey)) {
+        $response = $connection.ResponseCache[$cacheKey]
+    } else {
+        $uri = 'https://api.cloudflare.com/client/v4/' + $Path
+        $headers = @{ Authorization = "Bearer $($connection.ApiToken)" }
+        if ($pathOnly -match '/r2/buckets') { $headers['cf-r2-jurisdiction'] = $Jurisdiction }
+        try {
+            $response = Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+        } catch {
+            $status = $null
+            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+                $status = [int]$_.Exception.Response.StatusCode
+            }
+            if ($status -eq 404 -and $AllowNotFound) {
+                $response = [pscustomobject]@{ success = $true; result = $null }
+            } else {
+            if ($status -eq 401 -or $status -eq 403) {
+                throw "Cloudflare API GET returned HTTP $status for $pathOnly. Check the token's read permissions for this check."
+            }
+            if ($status) { throw "Cloudflare API GET returned HTTP $status for $pathOnly." }
+            throw "Cloudflare API GET failed for $pathOnly."
+            }
+        }
+        if ($response.success -ne $true -or ($null -eq $response.result -and -not $AllowNotFound)) {
+            throw "Cloudflare API returned an unsuccessful or empty response for $pathOnly."
+        }
+        $connection.ResponseCache[$cacheKey] = $response
     }
 
+    if ($IncludeEnvelope) { return $response }
     $response.result
 }

@@ -1,0 +1,25 @@
+name: Validate Cloudflare pack
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Maester 3.0 stable
+        shell: pwsh
+        run: |
+          Install-Module Maester -RequiredVersion 3.0.0 -Scope CurrentUser -Force -ErrorAction Stop
+          Import-Module Maester -RequiredVersion 3.0.0 -ErrorAction Stop
+          $module = Get-Module Maester
+          if ($module.PrivateData.PSData.Prerelease) { throw 'Stable Maester 3.0 is required.' }
+      - name: Validate pack and synthetic Maester results
+        shell: pwsh
+        run: |
+          Import-Module Maester -RequiredVersion 3.0.0 -ErrorAction Stop
+          & ([scriptblock]::Create((Get-Content validation/Invoke-SyntheticPackTests.ps1.txt -Raw)))

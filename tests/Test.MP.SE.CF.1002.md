@@ -1,4 +1,4 @@
-For the selected zone, the origin SSL/TLS mode should be at least `full`. `full` encrypts the origin connection but does not validate the origin certificate; `strict` provides certificate validation. This reads the zone setting, which may be affected by Automatic SSL/TLS or hostname configuration rules.
+For each discovered zone, the origin SSL/TLS mode should be at least `full`. `full` encrypts the origin connection but does not validate the origin certificate; `strict` provides certificate validation. This reads the zone setting, which may be affected by Automatic SSL/TLS or hostname configuration rules.
 
 #### Remediation action
 

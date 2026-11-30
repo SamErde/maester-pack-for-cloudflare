@@ -1,0 +1,196 @@
+# Runs the pack through Invoke-MtTest with synthetic Cloudflare API envelopes.
+# The global REST mock is removed in finally, so this script never sends a request.
+$ErrorActionPreference = 'Stop'
+$accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+$zone1 = '11111111111111111111111111111111'
+$zone2 = '22222222222222222222222222222222'
+$member1 = '33333333333333333333333333333333'
+$member2 = '44444444444444444444444444444444'
+$token1 = '55555555555555555555555555555555'
+$token2 = '66666666666666666666666666666666'
+$managedId = 'efb7b8c949ac4650a09736fc376e9aee'
+
+function Assert-Result {
+    param($Rows, [string]$Id, [string]$Expected, [int]$Count = 1)
+    $matched = @($Rows | Where-Object { ($_.Id -eq $Id -or $_.Id -like "$Id.*") -and $_.Result -eq $Expected })
+    if ($matched.Count -ne $Count) {
+        $actual = @($Rows | Where-Object { $_.Id -eq $Id -or $_.Id -like "$Id.*" } | ForEach-Object { "$($_.Result):$($_.InstanceId)" }) -join ', '
+        throw "Expected $Count $Expected row(s) for $Id; got [$actual]."
+    }
+}
+
+function global:Invoke-RestMethod {
+    [CmdletBinding()]
+    param($Method, [uri]$Uri, $Headers, $TimeoutSec)
+    if ($Method -ne 'Get' -or $Uri.Host -ne 'api.cloudflare.com') { throw 'Unexpected synthetic transport call.' }
+    $path = $Uri.AbsolutePath.TrimStart('/') -replace '^client/v4/', ''
+    $query = $Uri.Query
+    $jurisdiction = if ($Headers['cf-r2-jurisdiction']) { $Headers['cf-r2-jurisdiction'] } else { 'default' }
+    $callKey = "$jurisdiction|$path$query"
+    $global:CfCalls[$callKey] = 1 + [int]$global:CfCalls[$callKey]
+    $result = $null
+    $info = $null
+    if ($global:CfScenario -eq 'api-error' -and $path -eq "accounts/$accountId") { throw 'Synthetic Cloudflare API failure.' }
+    if ($global:CfScenario -eq 'permissions' -and $path -match '/(members|tokens|r2/buckets)') { throw 'Synthetic permission denial.' }
+    if ($global:CfScenario -eq 'waf-absent' -and $path -match '/rulesets/phases/') {
+        $notFound = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)
+        throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('not found', $notFound)
+    }
+    switch -Regex ($path) {
+        '^zones$' {
+            if ($global:CfScenario -eq 'empty') { $result = @(); $info = @{total_pages=1}; break }
+            $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            $id = if ($page -eq 1) { $zone1 } else { $zone2 }
+            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$(if($page -eq 1){'full'}else{'partial'});account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
+            $info = @{total_pages=2}
+            break
+        }
+        '^accounts/[a-f0-9]{32}$' {
+            $result = @{id=$accountId;settings=@{enforce_twofactor=$true}}
+            break
+        }
+        '/members$' {
+            if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
+            $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            $id = if ($page -eq 1) { $member1 } else { $member2 }
+            $result = @(@{id=$id;status='accepted';user=@{email="member$page@example.test";two_factor_authentication_enabled=($page -eq 1)}})
+            $info=@{page=$page;per_page=1;total_count=2}
+            break
+        }
+        '/tokens$' {
+            if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
+            $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            $id = if ($page -eq 1) { $token1 } else { $token2 }
+            $result = @(@{id=$id;name="token$page";status='active';issued_on='2026-11-01T00:00:00Z';last_used_on='2026-11-20T00:00:00Z';expires_on=$(if($page -eq 1){'2027-01-01T00:00:00Z'}else{$null})})
+            $info=@{page=$page;per_page=1;total_count=2}
+            break
+        }
+        '/r2/buckets$' {
+            if ($global:CfScenario -eq 'empty') { $result=@{buckets=@()};$info=@{cursor=$null};break }
+            if ($jurisdiction -eq 'default' -and $query -notmatch 'cursor=') {
+                $result=@{buckets=@(@{name='first-bucket';jurisdiction='default'})};$info=@{cursor='next'}
+            } elseif ($jurisdiction -eq 'default') {
+                $result=@{buckets=@(@{name='second-bucket';jurisdiction='default'})};$info=@{cursor=$null}
+            } else { $result=@{buckets=@()};$info=@{cursor=$null} }
+            break
+        }
+        '/domains/managed$' {
+            $result=@{enabled=($path -match 'first-bucket');domain='example.r2.dev'}
+            break
+        }
+        '/domains/custom$' {
+            if ($path -match 'second-bucket') {
+                $result=[pscustomobject]@{domains=[object[]]@(@{domain='assets.example.test';enabled=$true})}
+            } else {
+                $result=[pscustomobject]@{domains=[object[]]@()}
+            }
+            break
+        }
+        '/settings/' {
+            $setting = ($path -split '/')[-1]
+            $value = switch ($setting) { 'always_use_https' {'on'} 'ssl' {'full'} 'min_tls_version' {'1.2'} 'tls_1_3' {'on'} default {throw "Unexpected setting $setting"} }
+            $result=@{id=$setting;value=$value}
+            break
+        }
+        '/dnssec$' { $result=@{status='active'};break }
+        '/rulesets/phases/http_request_firewall_custom/entrypoint$' {
+            if ($global:CfScenario -eq 'waf-skips' -and $path -match $zone1) {
+                $rules = @(@{action='skip';enabled=$true;expression='true';action_parameters=@{phases=@('http_request_firewall_managed')}})
+            } else { $rules = @() }
+            $result=@{id='dddddddddddddddddddddddddddddddd';rules=[object[]]$rules}
+            break
+        }
+        '^accounts/.*/rulesets/phases/' {
+            $result=@{id='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';rules=@(@{action='execute';enabled=$true;expression='cf.zone.plan eq "ENT"';action_parameters=@{id=$managedId}})}
+            break
+        }
+        '^zones/.*/rulesets/phases/' {
+            if ($path -match $zone1 -and $global:CfScenario -eq 'waf-skips') {
+                $rules = @(
+                    @{action='skip';enabled=$true;expression='true';action_parameters=@{rulesets=@($managedId)}}
+                    @{action='execute';enabled=$true;expression='true';action_parameters=@{id=$managedId;overrides=@{action='log'}}}
+                )
+            } elseif ($path -match $zone1) {
+                $rules = @(@{action='execute';enabled=$true;expression='true';action_parameters=@{id=$managedId}})
+            } else { $rules = @() }
+            $result=@{id='cccccccccccccccccccccccccccccccc';rules=[object[]]$rules}
+            break
+        }
+        default { throw "Unexpected synthetic path: $path" }
+    }
+    [pscustomobject]@{success=$true;result=$result;result_info=$info}
+}
+
+try {
+    $packPath = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
+    $validation = Test-MtPack -Path $packPath
+    if (-not $validation.IsValid) { throw 'Pack validation failed.' }
+    $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
+    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'policy', 'waf-absent', 'waf-skips', 'sso', 'filters') {
+        $global:CfScenario = $scenario
+        $global:CfCalls = @{}
+        Write-Host "Running synthetic scenario: $scenario"
+        $serviceSetting = @{AccountId=$accountId;ApiToken='synthetic-token'}
+        if ($scenario -eq 'filters') { $serviceSetting.ZoneId=$zone1; $serviceSetting.BucketName='first-bucket' }
+        Connect-Maester -Service SE.CF.Api -ServiceSetting $serviceSetting | Out-Null
+        if ($scenario -eq 'policy') {
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1009 -Parameter @{R2MustBePrivate=$true})
+            $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1010 -Parameter @{R2MustBePrivate=$true})
+        } elseif ($scenario -eq 'sso') {
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006 -Parameter @{DashboardSsoEnforced=$true})
+            $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1007 -Parameter @{DashboardSsoEnforced=$true})
+        } else {
+            $rows = @(Invoke-MtTest -Path $packPath)
+        }
+        $rows | Where-Object Result -eq Error | ForEach-Object { Write-Host "ERROR $($_.Id): $($_.ErrorRecord)" }
+        if ($scenario -eq 'baseline') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 2
+            Assert-Result $rows MP.SE.CF.1005 Skipped 1
+            Assert-Result $rows MP.SE.CF.1006 Passed
+            Assert-Result $rows MP.SE.CF.1007 Passed
+            Assert-Result $rows MP.SE.CF.1007 Failed
+            Assert-Result $rows MP.SE.CF.1008 Passed
+            Assert-Result $rows MP.SE.CF.1008 Failed
+            Assert-Result $rows MP.SE.CF.1009 Investigate 1
+            Assert-Result $rows MP.SE.CF.1010 Passed 1
+            Assert-Result $rows MP.SE.CF.1010 Investigate 1
+            Assert-Result $rows MP.SE.CF.1011 Investigate
+            Assert-Result $rows MP.SE.CF.1012 Passed
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+            if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=1&per_page=50"] -ne 1) {
+                throw 'Zone discovery was not cached across tests.'
+            }
+        } elseif ($scenario -eq 'permissions') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 2
+            foreach ($id in 'MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010') { Assert-Result $rows $id Error }
+        } elseif ($scenario -eq 'empty') {
+            foreach ($id in 'MP.SE.CF.1001','MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010') { Assert-Result $rows $id Skipped }
+            Assert-Result $rows MP.SE.CF.1006 Passed
+        } elseif ($scenario -eq 'api-error') {
+            Assert-Result $rows MP.SE.CF.1006 Error
+        } elseif ($scenario -eq 'policy') {
+            Assert-Result $rows MP.SE.CF.1009 Failed
+            Assert-Result $rows MP.SE.CF.1010 Failed
+        } elseif ($scenario -eq 'waf-absent') {
+            Assert-Result $rows MP.SE.CF.1011 Skipped
+            Assert-Result $rows MP.SE.CF.1012 Failed 2
+        } elseif ($scenario -eq 'waf-skips') {
+            Assert-Result $rows MP.SE.CF.1012 Investigate 2
+        } elseif ($scenario -eq 'sso') {
+            Assert-Result $rows MP.SE.CF.1006 Skipped
+            Assert-Result $rows MP.SE.CF.1007 Skipped 2
+        } else {
+            Assert-Result $rows MP.SE.CF.1001 Passed 1
+            Assert-Result $rows MP.SE.CF.1009 Investigate 1
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1001.*' }).Count -ne 1) { throw 'Zone filter did not restrict rows.' }
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1009.*' }).Count -ne 1) { throw 'Bucket filter did not restrict rows.' }
+        }
+        Write-Output "$scenario : $($rows.Count) Maester result rows validated"
+        Disconnect-Maester | Out-Null
+    }
+} finally {
+    Disconnect-Maester -ErrorAction SilentlyContinue | Out-Null
+    Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+    Remove-Variable CfScenario -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable CfCalls -Scope Global -ErrorAction SilentlyContinue
+}

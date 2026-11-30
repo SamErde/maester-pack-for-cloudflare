@@ -1,41 +1,43 @@
 # Maester Pack for Cloudflare
 
-This is an unpublished proof-of-concept [Maester Pack](https://maester.dev/docs/next/packs/) for one Cloudflare zone. It uses a pack-owned `Invoke-CloudflareAPIRequest` helper and a `SE.CF.Api` connector. The helper permits only read-only GET requests for the connected zone's settings and DNSSEC state.
+**Security Assessment for Cloudflare** is an independent, MIT-licensed [Maester Pack](https://maester.dev/docs/next/packs/) for read-only checks of a Cloudflare account. This development version is **unreleased**. It requires Maester 3.0. Synthetic tests pass with the stable 3.0.0 module; a live read-only run remains a release gate.
+
+The pack uses its own `Invoke-CloudflareAPIRequest` helper and `SE.CF.Api` connector. A run selects one account. Zone and R2 bucket discovery cover all resources visible to the token by default. `ZoneId` and `BucketName` optionally limit the results after discovery. Results from the account, zone, R2, and WAF families run independently: a missing permission produces an error in the affected family, not a passing row.
 
 ## Checks
 
-| ID | Zone-level API value that passes | Permission |
+| IDs | Scope | Assessment |
 | --- | --- | --- |
-| `MP.SE.CF.1001` Always Use HTTPS | `always_use_https = on` | Zone Settings Read |
-| `MP.SE.CF.1002` Origin SSL/TLS mode | `ssl = full`, `strict`, or `origin_pull` | Zone Settings Read |
-| `MP.SE.CF.1003` Minimum visitor TLS | `min_tls_version = 1.2` or `1.3` | Zone Settings Read |
-| `MP.SE.CF.1004` TLS 1.3 | `tls_1_3 = on` or `zrt` | Zone Settings Read |
-| `MP.SE.CF.1005` DNSSEC | `status = active` | DNS Read |
+| `MP.SE.CF.1001`–`1005` | Each zone | Always Use HTTPS, origin SSL/TLS Full or stronger, minimum TLS 1.2 or higher, TLS 1.3 on or zrt, DNSSEC active for full zones |
+| `MP.SE.CF.1006` | Account | Enforce two-factor authentication for account members |
+| `MP.SE.CF.1007` | Each accepted member | Cloudflare two-factor authentication enabled |
+| `MP.SE.CF.1008` | Each account-owned token | Expiry, maximum lifetime, and inactivity within configured limits |
+| `MP.SE.CF.1009`–`1010` | Each R2 bucket | Public r2.dev endpoint and enabled custom domains |
+| `MP.SE.CF.1011`–`1012` | Account and each zone | Cloudflare Managed Ruleset deployment and coverage caveats |
 
-Use a Cloudflare API token scoped to the selected zone with **Zone Settings Read** and **DNS Read**. The first four checks read zone settings. The DNSSEC check assumes Cloudflare is authoritative for the selected zone. Do not use its result for partial, secondary, or multi-signer DNS setups without additional applicability logic.
+Each check's Markdown guide describes its findings, applicability, and remediation. Public R2 exposure is **Investigate** by default or **Fail** under `SeCf.R2MustBePrivate`. Conditional WAF rules, skips, or overrides are **Investigate** because the API configuration alone does not prove effective protection for all requests. A missing account-level WAF deployment is not a failure if zones deploy the ruleset; zone rows evaluate both levels. The Cloudflare Managed Ruleset is plan-dependent, and Free zones are not applicable to that specific ruleset.
 
-These checks report the zone-level values returned by the Cloudflare API. They do not prove the effective behavior of every hostname: configuration rules can affect origin SSL/TLS mode, per-hostname settings can affect minimum TLS, and the HTTPS check does not send a live HTTP request. Full mode passes the pack's minimum requirement but does not validate the origin certificate. TLS 1.3 `zrt` passes the TLS 1.3 check but also enables 0-RTT, which needs a separate replay-risk review.
+## Connect and run
 
-## Run from the pack folder
-
-Use Maester 3.0 or newer. The connector accepts a 32-character Cloudflare Zone ID and an API token. Keep the token out of source files and `maester-config.json`.
+Create an API token with read permissions listed in [discovery and permissions](docs/discovery-permissions.md). Use the narrowest resource scope that still covers the account and every zone you intend to assess. Keep the token out of source files and `maester-config.json`.
 
 ```powershell
 Test-MtPack -Path .
 
-# The first development run registers the local pack connector; its tests skip until connected.
-Invoke-MtTest -Path .
-
-$env:MAESTER_SE_CF_API_APITOKEN = '<zone-scoped-token>'
-Connect-Maester -Service SE.CF.Api -ServiceSetting @{ ZoneId = '<32-character-zone-id>' }
+$env:MAESTER_SE_CF_API_APITOKEN = '<read-only-token>'
+Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = '<32-character-account-id>' }
 Invoke-MtTest -Path .
 
 Disconnect-Maester
 Remove-Item Env:MAESTER_SE_CF_API_APITOKEN
 ```
 
-Alternatively, pass `ApiToken` in `-ServiceSetting`. Maester keeps the connection state in the PowerShell session. The connector checks that the token and Zone ID were supplied; the tests make the read requests and report API or authentication problems as errors.
+For a focused run, add `ZoneId` or `BucketName` to `-ServiceSetting`. Those filters affect only the corresponding resource family. `ApiToken` can also be supplied in `-ServiceSetting` but may be retained in shell history. The connector requires an explicit account ID and does not infer one from a zone or token.
 
-## Scope and next steps
+Pack settings, set through Maester configuration, are `SeCf.DashboardSsoEnforced` (default `false`), `SeCf.TokenMaxLifetimeDays` (365), `SeCf.TokenInactivityDays` (90), and `SeCf.R2MustBePrivate` (default `false`). Set the SSO flag only when dashboard SSO is enforced for the assessed members; then the Cloudflare-native 2FA checks are not applicable and MFA must be verified at the identity provider.
 
-No Cloudflare write request is implemented. A later version can make Zone ID optional and enumerate every zone visible to the token; that will also require **Zone Read** permission, pagination, and a decision about per-zone result identity. WAF coverage needs account and zone ruleset evaluation, including scopes, overrides, and skips, before it can be scored reliably.
+## Limits and release status
+
+The helper allows only GET calls to known account, discovered-zone, R2, and managed WAF endpoints. Successful responses are cached for the Maester connection. The token may see only a subset of zones, buckets, or account-owned tokens: Cloudflare's account token list can be limited to tokens created by the caller. The report is an assessment of the token-visible inventory, not proof of complete account coverage. R2 Worker routes and WAF request simulation are outside these checks.
+
+The pack is not tagged or submitted to the Maester Packs index. See [issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) for the remaining validation gates.

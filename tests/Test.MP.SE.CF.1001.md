@@ -1,4 +1,4 @@
-For the selected zone, Cloudflare's Always Use HTTPS setting should be `on`. This reads the zone setting; it does not test live redirects or hostname-specific behavior.
+For each discovered zone, Cloudflare's Always Use HTTPS setting should be `on`. This reads the zone setting; it does not test live redirects or hostname-specific behavior.
 
 #### Remediation action
 

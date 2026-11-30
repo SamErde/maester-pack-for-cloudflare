@@ -6,12 +6,15 @@ function Get-CfZoneSetting {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [ValidatePattern('^[0-9a-fA-F]{32}$')]
+        [string] $ZoneId,
+
+        [Parameter(Mandatory)]
         [ValidateSet('always_use_https', 'ssl', 'min_tls_version', 'tls_1_3')]
         [string] $SettingId
     )
 
-    $zoneId = (Get-MtConnectionState).ZoneId
-    $setting = Invoke-CloudflareAPIRequest -Path "zones/$zoneId/settings/$SettingId"
+    $setting = Invoke-CloudflareAPIRequest -Path "zones/$ZoneId/settings/$SettingId"
     if ($setting.id -cne $SettingId) {
         throw "Cloudflare API returned the wrong setting for $SettingId."
     }
