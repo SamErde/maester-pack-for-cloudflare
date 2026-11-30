@@ -1,0 +1,37 @@
+{
+  "$schema": "https://maester.dev/schemas/maester-pack-1.0.json",
+  "Id": "samerde.cloudflare",
+  "Guid": "7a6908b6-f3ec-4722-9169-bce8547e549a",
+  "Name": "Security Assessment for Cloudflare",
+  "Description": "Read-only Cloudflare zone security configuration checks.",
+  "Version": "0.1.0",
+  "Publisher": "samerde",
+  "License": "MIT",
+  "RequiresMaester": ">=3.0",
+  "Code": "SE.CF",
+  "Suites": [
+    "tests"
+  ],
+  "Helpers": [
+    "helpers"
+  ],
+  "Banner": "assets/banner.jpg",
+  "Connectors": [
+    {
+      "Service": "SE.CF.Api",
+      "DisplayName": "Cloudflare",
+      "File": "connector/Connect-CfCloudflare.ps1",
+      "Connect": "Connect-CfCloudflare",
+      "Test": "Test-CfCloudflare",
+      "Disconnect": "Disconnect-CfCloudflare"
+    }
+  ],
+  "Uses": {
+    "Services": [
+      "SE.CF.Api"
+    ],
+    "GraphScopes": [],
+    "Network": ["api.cloudflare.com"],
+    "Modules": []
+  }
+}
