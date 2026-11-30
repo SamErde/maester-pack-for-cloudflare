@@ -9,6 +9,7 @@ $member2 = '44444444444444444444444444444444'
 $token1 = '55555555555555555555555555555555'
 $token2 = '66666666666666666666666666666666'
 $managedId = 'efb7b8c949ac4650a09736fc376e9aee'
+$global:CfFixtureNow = [datetimeoffset]::UtcNow
 
 function Assert-Result {
     param($Rows, [string]$Id, [string]$Expected, [int]$Count = 1)
@@ -64,7 +65,7 @@ function global:Invoke-RestMethod {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
             $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
             $id = if ($page -eq 1) { $token1 } else { $token2 }
-            $result = @(@{id=$id;name="token$page";status='active';issued_on='2026-11-01T00:00:00Z';last_used_on='2026-11-20T00:00:00Z';expires_on=$(if($page -eq 1){'2027-01-01T00:00:00Z'}else{$null})})
+            $result = @(@{id=$id;name="token$page";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$(if($page -eq 1){$global:CfFixtureNow.AddDays(60).ToString('o')}else{$null})})
             $info=@{page=$page;per_page=1;total_count=2}
             break
         }
@@ -216,4 +217,5 @@ try {
     Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
     Remove-Variable CfScenario -Scope Global -ErrorAction SilentlyContinue
     Remove-Variable CfCalls -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable CfFixtureNow -Scope Global -ErrorAction SilentlyContinue
 }
