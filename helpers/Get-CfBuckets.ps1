@@ -18,17 +18,31 @@ function Get-CfBuckets {
     $seen = @{}
     foreach ($jurisdiction in 'default', 'eu', 'us', 'fedramp', 'fedramp-high') {
         $cursor = $null
+        $seenCursors = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $jurisdictionNames = @{}
+        $reportedTotal = $null
         for ($page = 1; $page -le 1000; $page++) {
             $path = "accounts/$($connection.AccountId)/r2/buckets?per_page=1000"
             if ($cursor) { $path += '&cursor=' + [uri]::EscapeDataString($cursor) }
             $response = Invoke-CloudflareAPIRequest -Path $path -Jurisdiction $jurisdiction -IncludeEnvelope
+            if ($response.result.buckets -isnot [array]) { throw "Cloudflare did not return an R2 bucket list for $jurisdiction." }
+            $rawTotal = $response.result_info.total_count
+            if ($null -eq $rawTotal -or $rawTotal -isnot [ValueType]) { throw "Cloudflare did not return a valid R2 bucket total for $jurisdiction." }
+            $pageTotal = [double]$rawTotal
+            if ([double]::IsNaN($pageTotal) -or [double]::IsInfinity($pageTotal) -or $pageTotal -lt 0 -or [math]::Floor($pageTotal) -ne $pageTotal) {
+                throw "Cloudflare did not return a valid R2 bucket total for $jurisdiction."
+            }
+            if ($null -eq $reportedTotal) { $reportedTotal = $pageTotal }
+            elseif ($reportedTotal -ne $pageTotal) { throw "Cloudflare changed the reported R2 bucket total for $jurisdiction; inventory is uncertain." }
             foreach ($bucket in @($response.result.buckets)) {
-                if ($null -eq $bucket) { continue }
                 if ([string]::IsNullOrWhiteSpace([string]$bucket.name)) {
                     throw 'Cloudflare returned an R2 bucket without a name.'
                 }
                 $bucketJurisdiction = if ($bucket.jurisdiction) { [string]$bucket.jurisdiction } else { $jurisdiction }
-                $key = "$bucketJurisdiction/$($bucket.name)"
+                if ($bucketJurisdiction -ne $jurisdiction) { throw "Cloudflare returned an R2 bucket outside the requested $jurisdiction jurisdiction." }
+                if ($jurisdictionNames.ContainsKey($bucket.name)) { throw "Cloudflare repeated an R2 bucket in $jurisdiction; inventory is uncertain." }
+                $jurisdictionNames[$bucket.name] = $true
+                $key = "$jurisdiction/$($bucket.name)"
                 if (-not $seen.ContainsKey($key)) {
                     $seen[$key] = $true
                     $buckets.Add([pscustomobject]@{
@@ -39,8 +53,11 @@ function Get-CfBuckets {
                 }
             }
             $nextCursor = [string]$response.result_info.cursor
-            if ([string]::IsNullOrWhiteSpace($nextCursor)) { break }
-            if ($nextCursor -eq $cursor) { throw "Cloudflare repeated the R2 cursor for $jurisdiction." }
+            if ([string]::IsNullOrWhiteSpace($nextCursor)) {
+                if ($jurisdictionNames.Count -lt $reportedTotal) { throw "Cloudflare returned fewer R2 buckets than its reported total for $jurisdiction; inventory is uncertain." }
+                break
+            }
+            if (-not $seenCursors.Add($nextCursor)) { throw "Cloudflare repeated an R2 cursor for $jurisdiction; inventory is uncertain." }
             $cursor = $nextCursor
             if ($page -eq 1000) { throw "Cloudflare R2 pagination exceeded 1000 pages for $jurisdiction." }
         }

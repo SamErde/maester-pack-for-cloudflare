@@ -2,7 +2,7 @@ function Get-CfToken1008Instance {
     [CmdletBinding()]
     param()
     $accountId = (Get-MtConnectionState).AccountId
-    foreach ($token in (Get-CfPagedItems -Path "accounts/$accountId/tokens?include_expired=true")) {
+    foreach ($token in (Get-CfPagedItems -Path "accounts/$accountId/tokens?include_expired=true" -TotalCountIsUnfiltered)) {
         if ($token.id -notmatch '^[0-9a-fA-F]{32}$') { throw 'Cloudflare returned an account-owned token without a valid ID.' }
         $name = if ($token.name) { [string]$token.name } else { [string]$token.id }
         [pscustomobject]@{ Id = $token.id; Title = "Account-owned token $name should meet hygiene limits"; Data = $token }

@@ -24,12 +24,13 @@ function Connect-CfCloudflare {
         throw 'ApiToken is required. Supply it with -ServiceSetting or MAESTER_SE_CF_API_APITOKEN.'
     }
 
+    # Cursor values are opaque and case-sensitive, including in cached request paths.
     $value = @{
         AccountId      = $AccountId.ToLowerInvariant()
         ZoneId         = if ($ZoneId) { $ZoneId.ToLowerInvariant() } else { $null }
         BucketName     = $BucketName
         ApiToken       = $ApiToken
-        ResponseCache  = @{}
+        ResponseCache  = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
         AllowedZoneIds = @{}
     }
     Set-MtConnectionState -Value $value -Account $value.AccountId

@@ -21,6 +21,12 @@ function Assert-Result {
     }
 }
 
+function Assert-InstanceResult {
+    param($Rows, [string]$Id, [string]$InstanceId, [string]$Expected)
+    $matched = @($Rows | Where-Object { $_.Id -eq "$Id.$InstanceId" -and $_.Result -eq $Expected })
+    if ($matched.Count -ne 1) { throw "Expected $Expected for $Id instance $InstanceId." }
+}
+
 function Assert-ScenarioShape {
     param($Rows, [int]$ExpectedCount, [string[]]$ExpectedErrors = @())
     if (@($Rows).Count -ne $ExpectedCount) { throw "Expected $ExpectedCount result rows; got $(@($Rows).Count)." }
@@ -59,12 +65,27 @@ function global:Invoke-RestMethod {
         '^zones$' {
             if ($global:CfScenario -eq 'empty') { $result = @(); $info = @{total_pages=1}; break }
             $page = if ($query -match 'page=3(?:&|$)') { 3 } elseif ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'zone-boundary') {
+                if ($page -eq 1) { $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);name="zone$_.example";type='full';status='active';account=@{id=$accountId}} }) }
+                else { $result = [object[]]@() }
+                $info = $null
+                break
+            }
+            if ($global:CfScenario -eq 'zone-server-page-size') {
+                $numbers = if ($page -eq 1) { 1..5 } else { @(6) }
+                $result = @($numbers | ForEach-Object { @{id=('{0:x32}' -f $_);name="zone$_.example";type='full';status='active';account=@{id=$accountId}} })
+                $info = @{page=$page;per_page=5;count=@($result).Count}
+                break
+            }
             if ($global:CfScenario -eq 'truncated-zone' -and $page -eq 2) { $result=@();$info=@{total_pages=2};break }
-            $id = if ($page -eq 1) { $zone1 } elseif ($page -eq 2) { $zone2 } else { $zone3 }
+            $id = if ($page -eq 1 -or ($global:CfScenario -eq 'zone-duplicate' -and $page -eq 2)) { $zone1 } elseif ($page -eq 2) { $zone2 } else { $zone3 }
             $type = if ($page -eq 1) { 'full' } elseif ($page -eq 2) { 'partial' } else { 'internal' }
             $zoneStatus = if ($page -eq 1 -and $global:CfScenario -eq 'pending-zone') { 'pending' } elseif ($page -eq 1 -and $global:CfScenario -eq 'moved-zone') { 'moved' } elseif ($page -eq 1 -and $global:CfScenario -eq 'missing-status-zone') { $null } else { 'active' }
             $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;status=$zoneStatus;paused=($global:CfScenario -eq 'paused-zone' -and $page -eq 1);account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
             $info = @{total_pages=$(if($global:CfScenario -eq 'internal-zone'){3}else{2})}
+            if ($global:CfScenario -eq 'zone-duplicate') { $info.page=$page; $info.count=1 }
+            if ($global:CfScenario -eq 'zone-count-short' -and $page -eq 1) { $info.count = 2 }
+            if ($global:CfScenario -eq 'zone-page-wrong' -and $page -eq 1) { $info.page = 2 }
             break
         }
         '^accounts/[a-f0-9]{32}$' {
@@ -74,6 +95,12 @@ function global:Invoke-RestMethod {
         '/members$' {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
             $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'member-boundary') {
+                if ($page -eq 1) { $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);status='accepted';user=@{email="member$($_)@example.test";two_factor_authentication_enabled=$true}} }) }
+                else { $result = [object[]]@() }
+                $info = $null
+                break
+            }
             if ($global:CfScenario -eq 'count-only-truncated') {
                 $result=@(@{id=$member1;status='accepted';user=@{email='member1@example.test';two_factor_authentication_enabled=$true}})
                 $info=@{total_count=2}
@@ -90,18 +117,55 @@ function global:Invoke-RestMethod {
         '/tokens$' {
             if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
             $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
-            $id = if ($page -eq 1) { $token1 } else { $token2 }
-            $result = @(@{id=$id;name="token$page";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$(if($page -eq 1){$global:CfFixtureNow.AddDays(60).ToString('o')}else{$null})})
-            $info=@{page=$page;per_page=1;total_count=2}
+            if ($global:CfScenario -eq 'token-count-short') {
+                $result = @((1..10) | ForEach-Object { @{id=('{0:x32}' -f $_);name="token$_";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')} })
+                $info = @{page=1;count=50;per_page=50;total_count=10}
+                break
+            }
+            if ($global:CfScenario -in 'token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page') {
+                $pageSize = if ($global:CfScenario -eq 'token-server-page-size') { 20 } else { 50 }
+                if ($page -eq 1) { $numbers = 1..$pageSize }
+                elseif ($global:CfScenario -in 'token-filtered-extra','token-wrong-page') { $numbers = 51..60 }
+                elseif ($global:CfScenario -eq 'token-server-page-size') { $numbers = 21..30 }
+                else { $numbers = @() }
+                if ($numbers.Count) { $result = @($numbers | ForEach-Object {
+                    @{id=('{0:x32}' -f $_);name="token$_";status=$(if($_ -gt $pageSize){'expired'}else{'active'});issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')}
+                }) } else { $result = [object[]]@() }
+                $reportedPage = if ($global:CfScenario -eq 'token-wrong-page' -and $page -eq 2) { 3 } else { $page }
+                $info = @{page=$reportedPage;count=@($result).Count;per_page=$pageSize;total_count=$pageSize}
+                break
+            }
+            $result = @(
+                @{id=$token1;name='token1';status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')}
+                @{id=$token2;name='token2';status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$null}
+            )
+            $info=@{page=1;per_page=50;total_count=2}
             break
         }
         '/r2/buckets$' {
-            if ($global:CfScenario -eq 'empty') { $result=@{buckets=@()};$info=@{cursor=$null};break }
-            if ($jurisdiction -eq 'default' -and $query -notmatch 'cursor=') {
-                $result=@{buckets=@(@{name='first-bucket';jurisdiction='default'})};$info=@{cursor='next'}
-            } elseif ($jurisdiction -eq 'default') {
-                $result=@{buckets=@(@{name='second-bucket';jurisdiction='default'})};$info=@{cursor=$null}
-            } else { $result=@{buckets=@()};$info=@{cursor=$null} }
+            if ($global:CfScenario -eq 'empty' -or $jurisdiction -ne 'default') { $result=@{buckets=@()};$info=@{total_count=0;cursor=$null};break }
+            if ($global:CfScenario -eq 'r2-missing-buckets') { $result=@{};$info=@{total_count=2;cursor=$null};break }
+            if ($global:CfScenario -eq 'r2-case-distinct-cursors') {
+                if ($query -notmatch 'cursor=') { $result=@{buckets=@(@{name='first-bucket';jurisdiction='default'})};$next='AbC' }
+                elseif ($query -cmatch 'cursor=AbC') { $result=@{buckets=@(@{name='second-bucket';jurisdiction='default'})};$next='aBc' }
+                else { $result=@{buckets=@(@{name='third-bucket';jurisdiction='default'})};$next=$null }
+                $info=@{total_count=3;cursor=$next}
+                break
+            }
+            if ($query -notmatch 'cursor=') {
+                $bucketJurisdiction = if ($global:CfScenario -eq 'r2-wrong-jurisdiction') { 'eu' } else { 'default' }
+                $result=@{buckets=@(@{name='first-bucket';jurisdiction=$bucketJurisdiction})}
+                $info=@{total_count=$(if($global:CfScenario -eq 'r2-short-total'){3}else{2});cursor='next'}
+                if ($global:CfScenario -eq 'r2-missing-total') { $info.Remove('total_count') }
+            } elseif ($global:CfScenario -eq 'r2-empty-intermediate' -and $query -match 'cursor=next') {
+                $result=@{buckets=@()};$info=@{total_count=2;cursor='after-empty'}
+            } elseif ($global:CfScenario -eq 'r2-cursor-cycle' -and $query -match 'cursor=cycle') {
+                $result=@{buckets=@()};$info=@{total_count=2;cursor='next'}
+            } else {
+                $result=@{buckets=@(@{name='second-bucket';jurisdiction='default'})}
+                $next = if ($global:CfScenario -eq 'r2-cursor-cycle') { 'cycle' } else { $null }
+                $info=@{total_count=$(if($global:CfScenario -eq 'r2-short-total' -or $global:CfScenario -eq 'r2-changing-total'){3}else{2});cursor=$next}
+            }
             break
         }
         '/domains/managed$' {
@@ -157,7 +221,7 @@ function global:Invoke-RestMethod {
         }
         default { throw "Unexpected synthetic path: $path" }
     }
-    [pscustomobject]@{success=$true;result=$result;result_info=$info}
+    [pscustomobject]@{success=$true;result=$result;result_info=$(if($null -ne $info){[pscustomobject]$info}else{$null})}
 }
 
 try {
@@ -171,7 +235,12 @@ try {
         'truncated-final-page', 'count-only-truncated', 'truncated-zone', 'internal-zone',
         'zone-clean', 'paused-zone', 'pending-zone', 'moved-zone', 'missing-status-zone',
         'r2-malformed', 'r2-unknown', 'policy', 'waf-absent', 'waf-skips',
-        'account-managed-skip', 'custom-execute', 'sso', 'filters'
+        'account-managed-skip', 'custom-execute', 'sso', 'filters',
+        'zone-boundary', 'zone-count-short', 'zone-page-wrong', 'member-boundary',
+        'token-filtered-extra', 'token-boundary', 'token-server-page-size', 'r2-missing-buckets', 'r2-missing-total',
+        'r2-short-total', 'r2-changing-total', 'r2-cursor-cycle', 'r2-empty-intermediate',
+        'r2-wrong-jurisdiction', 'zone-duplicate', 'zone-server-page-size', 'token-wrong-page',
+        'token-count-short', 'r2-case-distinct-cursors'
     )
     $expectedRowCounts = @{
         baseline=22; permissions=18; empty=12; 'api-error'=22; 'http-403'=21
@@ -179,6 +248,11 @@ try {
         'internal-zone'=28; 'zone-clean'=22; 'paused-zone'=22; 'pending-zone'=22; 'moved-zone'=22; 'missing-status-zone'=22
         'r2-malformed'=22; 'r2-unknown'=22; policy=4; 'waf-absent'=22; 'waf-skips'=22
         'account-managed-skip'=22; 'custom-execute'=22; sso=3; filters=14
+        'zone-boundary'=50; 'zone-count-short'=16; 'zone-page-wrong'=16; 'member-boundary'=50
+        'token-filtered-extra'=60; 'token-boundary'=50; 'token-server-page-size'=30; 'r2-missing-buckets'=20; 'r2-missing-total'=20
+        'r2-short-total'=20; 'r2-changing-total'=20; 'r2-cursor-cycle'=20; 'r2-empty-intermediate'=22
+        'r2-wrong-jurisdiction'=20
+        'zone-duplicate'=16; 'zone-server-page-size'=6; 'token-wrong-page'=1; 'token-count-short'=1; 'r2-case-distinct-cursors'=24
     }
     $expectedErrors = @{
         permissions=@('MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010')
@@ -188,10 +262,20 @@ try {
         'truncated-zone'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
         'r2-malformed'=@('MP.SE.CF.1010'); 'r2-unknown'=@('MP.SE.CF.1010')
         'missing-status-zone'=@('MP.SE.CF.1012')
+        'zone-count-short'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'zone-page-wrong'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'r2-missing-buckets'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-missing-total'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-short-total'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-changing-total'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-cursor-cycle'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-wrong-jurisdiction'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'zone-duplicate'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'token-wrong-page'=@('MP.SE.CF.1008'); 'token-count-short'=@('MP.SE.CF.1008')
     }
     foreach ($scenario in $scenarios) {
         $global:CfScenario = $scenario
-        $global:CfCalls = @{}
+        $global:CfCalls = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
         Write-Host "Running synthetic scenario: $scenario"
         $serviceSetting = @{AccountId=$accountId;ApiToken='synthetic-token'}
         if ($scenario -eq 'baseline') {
@@ -206,6 +290,9 @@ try {
         } elseif ($scenario -eq 'sso') {
             $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006 -Parameter @{DashboardSsoEnforced=$true})
             $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1007 -Parameter @{DashboardSsoEnforced=$true})
+        } elseif ($scenario -in 'zone-boundary','zone-server-page-size','member-boundary','token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page','token-count-short') {
+            $testId = if ($scenario -in 'zone-boundary','zone-server-page-size') { 'MP.SE.CF.1001' } elseif ($scenario -eq 'member-boundary') { 'MP.SE.CF.1007' } else { 'MP.SE.CF.1008' }
+            $rows = @(Invoke-MtTest -Path $packPath -Id $testId)
         } else {
             $rows = @(Invoke-MtTest -Path $packPath)
         }
@@ -259,14 +346,20 @@ try {
         } elseif ($scenario -eq 'zone-clean') {
             Assert-Result $rows MP.SE.CF.1012 Passed
             Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Passed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone2 Failed
             Assert-Result $rows MP.SE.CF.1011 Skipped
         } elseif ($scenario -eq 'paused-zone') {
             Assert-Result $rows MP.SE.CF.1012 Failed
             Assert-Result $rows MP.SE.CF.1012 Investigate
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Failed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone2 Investigate
             if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Paused zone received an unnecessary WAF request.' }
         } elseif ($scenario -in 'pending-zone','moved-zone') {
             Assert-Result $rows MP.SE.CF.1012 Failed
             Assert-Result $rows MP.SE.CF.1012 Investigate
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Failed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone2 Investigate
             if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Inactive zone received an unnecessary WAF request.' }
         } elseif ($scenario -eq 'missing-status-zone') {
             Assert-Result $rows MP.SE.CF.1012 Error
@@ -288,6 +381,44 @@ try {
         } elseif ($scenario -eq 'sso') {
             Assert-Result $rows MP.SE.CF.1006 Skipped
             Assert-Result $rows MP.SE.CF.1007 Skipped 2
+        } elseif ($scenario -in 'zone-count-short','zone-page-wrong','zone-duplicate') {
+            foreach ($id in 'MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012') { Assert-Result $rows $id Error }
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1001.*' }).Count) { throw 'Invalid zone page produced partial result rows.' }
+        } elseif ($scenario -eq 'zone-boundary') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 50
+            if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=2&per_page=50"] -ne 1) { throw 'Zone boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -eq 'zone-server-page-size') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 6
+            if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=2&per_page=50"] -ne 1) { throw 'Zone paging ignored the returned page size.' }
+        } elseif ($scenario -eq 'member-boundary') {
+            Assert-Result $rows MP.SE.CF.1007 Passed 50
+            if ($global:CfCalls["default|accounts/$accountId/members?page=2&per_page=50"] -ne 1) { throw 'Member boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -eq 'token-filtered-extra') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 50
+            Assert-Result $rows MP.SE.CF.1008 Skipped 10
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Filtered tokens stopped at the unfiltered total count.' }
+        } elseif ($scenario -eq 'token-boundary') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 50
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Token boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -eq 'token-server-page-size') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 20
+            Assert-Result $rows MP.SE.CF.1008 Skipped 10
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Token paging ignored the returned page size.' }
+        } elseif ($scenario -in 'token-wrong-page','token-count-short') {
+            Assert-Result $rows MP.SE.CF.1008 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1008.*' }).Count) { throw 'Invalid token page produced partial result rows.' }
+        } elseif ($scenario -in 'r2-missing-buckets','r2-missing-total','r2-short-total','r2-changing-total','r2-cursor-cycle','r2-wrong-jurisdiction') {
+            Assert-Result $rows MP.SE.CF.1009 Error
+            Assert-Result $rows MP.SE.CF.1010 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1009.*' -or $_.Id -like 'MP.SE.CF.1010.*' }).Count) { throw 'Incomplete R2 inventory produced bucket rows.' }
+        } elseif ($scenario -eq 'r2-empty-intermediate') {
+            Assert-Result $rows MP.SE.CF.1009 Passed
+            Assert-Result $rows MP.SE.CF.1009 Investigate
+            if ($global:CfCalls["default|accounts/$accountId/r2/buckets?per_page=1000&cursor=after-empty"] -ne 1) { throw 'R2 cursor did not continue after an empty page.' }
+        } elseif ($scenario -eq 'r2-case-distinct-cursors') {
+            Assert-Result $rows MP.SE.CF.1009 Passed 2
+            Assert-Result $rows MP.SE.CF.1010 Passed 2
+            if ($global:CfCalls["default|accounts/$accountId/r2/buckets?per_page=1000&cursor=aBc"] -ne 1) { throw 'Case-distinct R2 cursor was treated as a cycle.' }
         } else {
             Assert-Result $rows MP.SE.CF.1001 Passed 1
             Assert-Result $rows MP.SE.CF.1009 Investigate 1
