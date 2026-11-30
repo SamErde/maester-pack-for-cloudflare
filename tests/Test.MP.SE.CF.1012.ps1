@@ -27,6 +27,10 @@ function Test-CfZoneManagedWaf {
         Add-MtTestResultDetail -Result "Zone $($zone.name) is an internal DNS zone; public WAF managed ruleset coverage does not apply." -SkippedBecause NotApplicable
         return
     }
+    if ($zone.paused -eq $true) {
+        Add-MtTestResultDetail -Result "Zone $($zone.name) is paused. Cloudflare serves DNS only, so the Cloudflare Managed Ruleset does not protect traffic for this zone."
+        return $false
+    }
     if ($zone.plan.legacy_id -eq 'free' -or $zone.plan.name -match '^Free\b') {
         Add-MtTestResultDetail -Result "Zone $($zone.name) is on a Free plan. The Cloudflare Managed Ruleset is not available on this plan; assess the Free Managed Ruleset separately." -SkippedBecause NotApplicable
         return

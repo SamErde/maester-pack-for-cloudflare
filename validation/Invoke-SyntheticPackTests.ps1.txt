@@ -45,7 +45,7 @@ function global:Invoke-RestMethod {
             if ($global:CfScenario -eq 'truncated-zone' -and $page -eq 2) { $result=@();$info=@{total_pages=2};break }
             $id = if ($page -eq 1) { $zone1 } elseif ($page -eq 2) { $zone2 } else { $zone3 }
             $type = if ($page -eq 1) { 'full' } elseif ($page -eq 2) { 'partial' } else { 'internal' }
-            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
+            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;paused=($global:CfScenario -eq 'paused-zone' -and $page -eq 1);account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
             $info = @{total_pages=$(if($global:CfScenario -eq 'internal-zone'){3}else{2})}
             break
         }
@@ -140,7 +140,7 @@ try {
     $validation = Test-MtPack -Path $packPath
     if (-not $validation.IsValid) { throw 'Pack validation failed.' }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
-    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'truncated-final-page', 'truncated-zone', 'internal-zone', 'zone-clean', 'policy', 'waf-absent', 'waf-skips', 'account-managed-skip', 'custom-execute', 'sso', 'filters') {
+    foreach ($scenario in 'baseline', 'permissions', 'empty', 'api-error', 'truncated-page', 'truncated-final-page', 'truncated-zone', 'internal-zone', 'zone-clean', 'paused-zone', 'policy', 'waf-absent', 'waf-skips', 'account-managed-skip', 'custom-execute', 'sso', 'filters') {
         $global:CfScenario = $scenario
         $global:CfCalls = @{}
         Write-Host "Running synthetic scenario: $scenario"
@@ -200,6 +200,10 @@ try {
             Assert-Result $rows MP.SE.CF.1012 Passed
             Assert-Result $rows MP.SE.CF.1012 Failed
             Assert-Result $rows MP.SE.CF.1011 Skipped
+        } elseif ($scenario -eq 'paused-zone') {
+            Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Paused zone received an unnecessary WAF request.' }
         } elseif ($scenario -eq 'policy') {
             Assert-Result $rows MP.SE.CF.1009 Failed
             Assert-Result $rows MP.SE.CF.1010 Failed
