@@ -75,7 +75,7 @@ function global:Invoke-RestMethod {
         $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($errorBody)
         throw $record
     }
-    if ($global:CfScenario -eq 'waf-absent' -and $path -match '/rulesets/phases/') {
+    if ($global:CfScenario -in 'waf-absent', 'waf-absent-account-only' -and $path -match '/rulesets/phases/') {
         $notFound = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)
         throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('not found', $notFound)
     }
@@ -274,7 +274,7 @@ try {
         'baseline', 'permissions', 'empty', 'api-error', 'http-403', 'truncated-page',
         'truncated-final-page', 'count-only-truncated', 'truncated-zone', 'internal-zone',
         'zone-clean', 'paused-zone', 'pending-zone', 'moved-zone', 'missing-status-zone',
-        'r2-malformed', 'r2-unknown', 'policy', 'waf-absent', 'waf-skips',
+        'r2-malformed', 'r2-unknown', 'policy', 'waf-absent', 'waf-absent-account-only', 'waf-skips',
         'account-managed-skip', 'custom-execute', 'sso', 'filters',
         'zone-boundary', 'zone-count-short', 'zone-page-wrong', 'member-boundary',
         'token-filtered-extra', 'token-boundary', 'token-server-page-size', 'r2-missing-buckets', 'r2-missing-total',
@@ -288,7 +288,7 @@ try {
         baseline=22; permissions=18; empty=12; 'api-error'=22; 'http-403'=21
         'truncated-page'=21; 'truncated-final-page'=21; 'count-only-truncated'=21; 'truncated-zone'=16
         'internal-zone'=28; 'zone-clean'=22; 'paused-zone'=22; 'pending-zone'=22; 'moved-zone'=22; 'missing-status-zone'=22
-        'r2-malformed'=22; 'r2-unknown'=22; policy=4; 'waf-absent'=22; 'waf-skips'=22
+        'r2-malformed'=22; 'r2-unknown'=22; policy=4; 'waf-absent'=22; 'waf-absent-account-only'=1; 'waf-skips'=22
         'account-managed-skip'=22; 'custom-execute'=22; sso=3; filters=14
         'zone-boundary'=50; 'zone-count-short'=16; 'zone-page-wrong'=16; 'member-boundary'=50
         'token-filtered-extra'=60; 'token-boundary'=50; 'token-server-page-size'=30; 'r2-missing-buckets'=20; 'r2-missing-total'=20
@@ -338,6 +338,8 @@ try {
         if ($scenario -eq 'policy') {
             $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1009 -Parameter @{R2MustBePrivate=$true})
             $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1010 -Parameter @{R2MustBePrivate=$true})
+        } elseif ($scenario -eq 'waf-absent-account-only') {
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1011)
         } elseif ($scenario -eq 'sso') {
             $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006 -Parameter @{DashboardSsoEnforced=$true})
             $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1007 -Parameter @{DashboardSsoEnforced=$true})
@@ -424,6 +426,11 @@ try {
         } elseif ($scenario -eq 'waf-absent') {
             Assert-Result $rows MP.SE.CF.1011 Skipped
             Assert-Result $rows MP.SE.CF.1012 Failed 2
+        } elseif ($scenario -eq 'waf-absent-account-only') {
+            Assert-Result $rows MP.SE.CF.1011 Skipped
+            if ($global:CfCalls.ContainsKey("default|accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint")) {
+                throw 'An absent account managed WAF entry point triggered an unnecessary custom-phase request.'
+            }
         } elseif ($scenario -eq 'waf-skips') {
             Assert-Result $rows MP.SE.CF.1012 Investigate 2
         } elseif ($scenario -in 'account-managed-skip', 'custom-execute') {

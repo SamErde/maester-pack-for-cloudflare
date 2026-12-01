@@ -15,11 +15,11 @@ function Test-CfAccountManagedWaf {
 
     $accountId = (Get-MtConnectionState).AccountId
     $ruleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
-    $customRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     if ($null -eq $ruleset) {
         Add-MtTestResultDetail -Result "Account $accountId has no account-level managed WAF phase entry point. Zone-level deployments are assessed separately." -SkippedBecause NotApplicable
         return
     }
+    $customRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     $assessment = Get-CfManagedWafAssessment -Ruleset $ruleset -CustomRuleset $customRuleset
     $detail = "Account $accountId managed WAF: enabled Cloudflare Managed Ruleset execute rules=$($assessment.ExecuteCount), managed-phase skip rules=$($assessment.SkipCount), custom-phase managed WAF skips=$($assessment.CustomSkipCount), custom ruleset references=$($assessment.CustomExecuteCount), conditional execute rules=$($assessment.ConditionalCount), execute rules with overrides=$($assessment.OverrideCount)."
     if ($assessment.ExecuteCount -eq 0) {
