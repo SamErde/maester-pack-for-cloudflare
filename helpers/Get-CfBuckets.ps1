@@ -5,8 +5,9 @@ function Get-CfBuckets {
 
     .DESCRIPTION
     Each jurisdiction has independent cursor pagination. A supplied BucketName
-    limits the result after discovery. A failed jurisdiction read stops this
-    inventory so the check cannot silently report partial coverage.
+    limits the result after discovery. A denied FedRAMP jurisdiction is returned
+    as an unavailable marker so checks report incomplete coverage. Other failed
+    reads stop the inventory rather than silently reporting partial coverage.
     #>
     [CmdletBinding()]
     param()
@@ -27,6 +28,17 @@ function Get-CfBuckets {
             try {
                 $response = Invoke-CloudflareAPIRequest -Path $path -Jurisdiction $jurisdiction -IncludeEnvelope
             } catch {
+                if ($page -eq 1 -and $jurisdiction -in 'fedramp', 'fedramp-high' -and
+                    $_.Exception.Message -match '\bHTTP 403\b' -and
+                    $_.Exception.Message -match '\bCloudflare error code: 10003\b') {
+                    $buckets.Add([pscustomobject]@{
+                        Name         = $null
+                        Jurisdiction = $jurisdiction
+                        Unavailable  = $true
+                        Data         = $null
+                    })
+                    break
+                }
                 throw "R2 bucket discovery failed in $jurisdiction jurisdiction. $($_.Exception.Message)"
             }
             if ($response.result.buckets -isnot [array]) { throw "Cloudflare did not return an R2 bucket list for $jurisdiction." }

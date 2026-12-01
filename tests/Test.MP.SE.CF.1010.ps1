@@ -2,7 +2,9 @@ function Get-CfR2CustomDomainInstance {
     [CmdletBinding()]
     param()
     foreach ($bucket in (Get-CfBuckets)) {
-        [pscustomobject]@{ Id = "$($bucket.Jurisdiction).$($bucket.Name)"; Title = "R2 bucket $($bucket.Name) custom-domain exposure"; Data = $bucket }
+        $title = if ($bucket.Unavailable) { "R2 $($bucket.Jurisdiction) jurisdiction inventory unavailable" } else { "R2 bucket $($bucket.Name) custom-domain exposure" }
+        $id = if ($bucket.Unavailable) { "$($bucket.Jurisdiction).access-unavailable" } else { "$($bucket.Jurisdiction).$($bucket.Name)" }
+        [pscustomobject]@{ Id = $id; Title = $title; Data = $bucket }
     }
 }
 
@@ -27,6 +29,10 @@ function Test-CfR2CustomDomains {
     )
 
     $bucket = $Instance.Data
+    if ($bucket.Unavailable) {
+        Add-MtTestResultDetail -Result "R2 $($bucket.Jurisdiction) jurisdiction bucket inventory was denied (HTTP 403, Cloudflare code 10003). Bucket coverage is incomplete; verify whether this jurisdiction is available to the account." -Investigate
+        return $true
+    }
     $accountId = (Get-MtConnectionState).AccountId
     $result = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/r2/buckets/$($bucket.Name)/domains/custom" -Jurisdiction $bucket.Jurisdiction
     if ($null -eq $result.domains) { throw 'Cloudflare did not return the R2 custom domains list.' }

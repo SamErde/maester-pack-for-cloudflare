@@ -57,6 +57,17 @@ function global:Invoke-RestMethod {
         $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"errors":[{"code":10000,"message":"secret fixture text"}]}')
         throw $record
     }
+    if ($path -eq "accounts/$accountId/r2/buckets" -and
+        (($global:CfScenario -eq 'r2-fedramp-denied' -and $jurisdiction -in 'fedramp', 'fedramp-high') -or
+         ($global:CfScenario -eq 'r2-default-denied' -and $jurisdiction -eq 'default') -or
+         ($global:CfScenario -eq 'r2-fedramp-other-error' -and $jurisdiction -eq 'fedramp'))) {
+        $forbidden = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden)
+        $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic R2 denial', $forbidden)
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'SyntheticR2Forbidden', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+        $code = if ($global:CfScenario -eq 'r2-fedramp-other-error') { 10000 } else { 10003 }
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"errors":[{"code":' + $code + ',"message":"secret fixture text"}]}')
+        throw $record
+    }
     if ($global:CfScenario -eq 'waf-absent' -and $path -match '/rulesets/phases/') {
         $notFound = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)
         throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('not found', $notFound)
@@ -262,7 +273,8 @@ try {
         'token-filtered-extra', 'token-boundary', 'token-server-page-size', 'r2-missing-buckets', 'r2-missing-total',
         'r2-short-total', 'r2-changing-total', 'r2-cursor-cycle', 'r2-empty-intermediate',
         'r2-wrong-jurisdiction', 'zone-duplicate', 'zone-server-page-size', 'token-wrong-page',
-        'token-count-short', 'r2-case-distinct-cursors', 'member-dropped-total', 'token-short-nonterminal', 'member-overcount'
+        'token-count-short', 'r2-case-distinct-cursors', 'member-dropped-total', 'token-short-nonterminal', 'member-overcount',
+        'r2-fedramp-denied', 'r2-default-denied', 'r2-fedramp-other-error'
     )
     $expectedRowCounts = @{
         baseline=22; permissions=18; empty=12; 'api-error'=22; 'http-403'=21
@@ -276,6 +288,7 @@ try {
         'r2-wrong-jurisdiction'=20
         'zone-duplicate'=16; 'zone-server-page-size'=6; 'token-wrong-page'=1; 'token-count-short'=1; 'r2-case-distinct-cursors'=24
         'member-dropped-total'=1; 'token-short-nonterminal'=2; 'member-overcount'=1
+        'r2-fedramp-denied'=26; 'r2-default-denied'=20; 'r2-fedramp-other-error'=20
     }
     $expectedErrors = @{
         permissions=@('MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010')
@@ -297,6 +310,8 @@ try {
         'r2-wrong-jurisdiction'=@('MP.SE.CF.1009','MP.SE.CF.1010')
         'zone-duplicate'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
         'token-wrong-page'=@('MP.SE.CF.1008'); 'token-count-short'=@('MP.SE.CF.1008')
+        'r2-default-denied'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-fedramp-other-error'=@('MP.SE.CF.1009','MP.SE.CF.1010')
     }
     foreach ($scenario in $scenarios) {
         $global:CfScenario = $scenario
@@ -450,6 +465,21 @@ try {
             Assert-Result $rows MP.SE.CF.1009 Passed 2
             Assert-Result $rows MP.SE.CF.1010 Passed 2
             if ($global:CfCalls["default|accounts/$accountId/r2/buckets?per_page=1000&cursor=aBc"] -ne 1) { throw 'Case-distinct R2 cursor was treated as a cycle.' }
+        } elseif ($scenario -eq 'r2-fedramp-denied') {
+            foreach ($id in 'MP.SE.CF.1009', 'MP.SE.CF.1010') {
+                Assert-Result $rows $id Investigate 3
+                Assert-Result $rows $id Passed 1
+                foreach ($jurisdiction in 'fedramp', 'fedramp-high') {
+                    Assert-InstanceResult $rows $id "$jurisdiction.access-unavailable" Investigate
+                    $marker = @($rows | Where-Object Id -eq "$id.$jurisdiction.access-unavailable")[0]
+                    if ($marker.ResultDetail.TestResult -notmatch 'Bucket coverage is incomplete') { throw 'Denied FedRAMP jurisdiction did not disclose incomplete coverage.' }
+                }
+            }
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match 'fedramp.*?/domains/' }).Count) { throw 'Denied FedRAMP jurisdiction received a bucket domain request.' }
+        } elseif ($scenario -in 'r2-default-denied', 'r2-fedramp-other-error') {
+            Assert-Result $rows MP.SE.CF.1009 Error
+            Assert-Result $rows MP.SE.CF.1010 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1009.*' -or $_.Id -like 'MP.SE.CF.1010.*' }).Count) { throw 'Nonexempt R2 denial produced partial bucket rows.' }
         } else {
             Assert-Result $rows MP.SE.CF.1001 Passed 1
             Assert-Result $rows MP.SE.CF.1009 Investigate 1
