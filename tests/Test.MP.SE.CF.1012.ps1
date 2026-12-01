@@ -89,7 +89,14 @@ function Test-CfZoneManagedWaf {
             Add-MtTestResultDetail -Result "$detail. The visible target execute is disabled and there is no enabled deployment."
             return $false
         }
-        Add-MtTestResultDetail -Result "$detail. The automatic Free deployment is not observable in the zone entry point. Verify its deployment in Cloudflare." -Investigate
+        $detail += '. The automatic Free deployment is not observable in the zone entry point. Verify its deployment in Cloudflare.'
+        if ($local.EntryPointCaveats.Count -gt 0) {
+            $detail += " Review zone configuration: $($local.EntryPointCaveats -join '. '). The position of the automatic deployment is unknown."
+        }
+        if ($account.CrossScope.Count -gt 0) {
+            $detail += " Account configuration could affect this zone: $($account.CrossScope -join '. ')."
+        }
+        Add-MtTestResultDetail -Result $detail -Investigate
         return $true
     }
     if ($plan -eq 'Enterprise' -and ($account.EnabledCount -gt 0 -or $account.UnknownCount -gt 0)) {

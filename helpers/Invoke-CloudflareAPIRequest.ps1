@@ -102,6 +102,10 @@ function Invoke-CloudflareAPIRequest {
                     if ($rule.action -isnot [string] -or [string]::IsNullOrWhiteSpace($rule.action)) {
                         throw "Cloudflare returned a WAF phase rule without a valid action for $pathOnly."
                     }
+                    if ($rule.action -eq 'execute' -and ($rule.action_parameters.id -isnot [string] -or
+                        $rule.action_parameters.id -notmatch '\A[0-9a-f]{32}\z')) {
+                        throw "Cloudflare returned a WAF execute rule without a valid ruleset ID for $pathOnly."
+                    }
                 }
             }
             $connection.ResponseCache[$cacheKey] = $response

@@ -10,5 +10,7 @@ A separate account execute or its overrides do not invalidate a clean local depl
 
 Cloudflare automatically deploys its Free ruleset on Free plans. When the API does not expose a target execute, including a missing managed phase entry point, the result is **Investigate**. An explicitly disabled Free execute with no enabled or uncertain instance fails. Verify deployment under Security in the Cloudflare dashboard, then review exceptions and overrides against the traffic you intend to protect. [Default Free deployment](https://developers.cloudflare.com/waf/get-started/)
 
+For an unobservable Free deployment, the result also identifies visible zone exceptions, account exceptions that can affect the zone, and unresolved custom ruleset references. The position of an automatic deployment relative to a zone skip of remaining rules is unknown. An execute rule with a missing or malformed ruleset ID produces **Error** because its target is unknown.
+
 <!--- Results --->
 %TestResult%

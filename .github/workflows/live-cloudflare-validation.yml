@@ -11,7 +11,7 @@ permissions:
 jobs:
   live-validate:
     if: >-
-      github.event.pull_request.number == 6 &&
+      github.event.pull_request.number == 23 &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.label.name == 'cloudflare-live-validation'
     runs-on: ubuntu-latest
@@ -26,7 +26,12 @@ jobs:
           persist-credentials: false
       - name: Validate pack and install stable Maester 3.0
         shell: pwsh
+        env:
+          REVIEWED_EVENT_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          $checkedOut = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $checkedOut -cne $env:REVIEWED_EVENT_SHA) { throw 'Candidate checkout mismatch.' }
+          Write-Host "Protected checkout: $checkedOut"
           Install-Module Maester -RequiredVersion 3.0.0 -Scope CurrentUser -Force -ErrorAction Stop
           Import-Module Maester -RequiredVersion 3.0.0 -ErrorAction Stop
           if ((Get-Module Maester).PrivateData.PSData.Prerelease) { throw 'Stable Maester 3.0 is required.' }

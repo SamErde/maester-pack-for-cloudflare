@@ -7,7 +7,7 @@ Import-Module Maester -RequiredVersion 3.0.0
 & ([scriptblock]::Create((Get-Content validation/Invoke-SyntheticPackTests.ps1.txt -Raw)))
 ```
 
-The runner uses synthetic Cloudflare responses and stable Maester 3.0.0. It requires `Test-MtPack` to report a valid pack with zero errors and warnings. The 147 named scenarios include the original 53 and 94 additional cases. Native-check cases exercise `Invoke-MtTest` and verify the expected row count and error IDs. Focused boundary cases exercise the cache directly and run the public preflight failure path with synthetic commands in an isolated PowerShell process.
+The runner uses synthetic Cloudflare responses and stable Maester 3.0.0. It requires `Test-MtPack` to report a valid pack with zero errors and warnings. The 153 named scenarios include the original 53 and 100 additional cases. Native-check cases exercise `Invoke-MtTest` and verify the expected row count and error IDs. Focused boundary cases exercise the cache directly and run the public preflight failure path with synthetic commands in an isolated PowerShell process.
 
 The added cases cover Boolean and numeric API fields, incomplete inventories, secondary signing modes, optional membership status, mixed Free and paid zones, rule ordering and exception targets, and the public diagnostic contract. Each successful scenario writes one completion line. The fixture runner removes its mock and clears the synthetic connection in `finally`.
 

@@ -22,10 +22,19 @@ function Test-CfAccountManagedWaf {
     $customRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     $assessment = Get-CfManagedWafAssessment -Ruleset $ruleset -CustomRuleset $customRuleset -TargetId 'efb7b8c949ac4650a09736fc376e9aee' -Account
     if ($assessment.EnabledCount -eq 0 -and $assessment.UnknownCount -eq 0) {
-        Add-MtTestResultDetail -Result "Account $accountId has no enabled account-level Cloudflare Managed Ruleset deployment. Zone-level deployments are assessed separately." -SkippedBecause NotApplicable
+        $detail = "Account $accountId has no enabled account-level Cloudflare Managed Ruleset deployment."
+        if ($assessment.CrossScope.Count -gt 0) {
+            $detail += " Account configuration could affect zone deployments: $($assessment.CrossScope -join '. ')."
+        }
+        Add-MtTestResultDetail -Result "$detail See MP.SE.CF.1012 for zone coverage." -SkippedBecause NotApplicable
         return
     }
     $detail = $assessment.Reasons -join '. '
-    Add-MtTestResultDetail -Result "Account $accountId has $($assessment.EnabledCount) enabled Cloudflare Managed Ruleset execute rule(s). Coverage requires review: $detail." -Investigate
+    $deployment = if ($assessment.EnabledCount -eq 0) {
+        "Account $accountId has Cloudflare Managed Ruleset execute configuration whose enabled state needs verification."
+    } else {
+        "Account $accountId has $($assessment.EnabledCount) enabled Cloudflare Managed Ruleset execute rule(s)."
+    }
+    Add-MtTestResultDetail -Result "$deployment Coverage requires review: $detail." -Investigate
     $true
 }

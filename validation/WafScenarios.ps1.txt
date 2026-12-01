@@ -40,6 +40,9 @@ function Assert-WafFixtureRow {
     if ($row.Count -ne 1 -or $row[0].Result -ne $Fixture.Expect) {
         throw "Expected $Id to be $($Fixture.Expect), got [$($row.Result -join ', ')]."
     }
+    if ($Fixture.ReasonCode -and $row[0].ReasonCode -ne $Fixture.ReasonCode) {
+        throw "Expected $Id reason $($Fixture.ReasonCode), got $($row[0].ReasonCode)."
+    }
     $detail = "$($row[0].ResultDetail.TestResult) $($row[0].ReasonDetail)"
     foreach ($pattern in $Fixture.Reason) {
         if ($detail -notmatch $pattern) { throw "$Id lacks expected reason [$pattern]: $detail" }
@@ -62,7 +65,7 @@ function Assert-WafFixture {
         }
     }
     foreach ($phase in 'managed', 'custom') {
-        $expected = if ($Case.Contains('AccountReads')) { [int]($phase -in $Case.AccountReads) } else { 1 }
+        $expected = if ($Case.Contains('AccountReads')) { @($Case.AccountReads | Where-Object { $_ -eq $phase }).Count } else { 1 }
         $count = [int]$global:CfCalls["default|accounts/$accountId/rulesets/phases/http_request_firewall_${phase}/entrypoint"]
         if ($count -ne $expected) { throw "Account $phase phase was read $count time(s), expected $expected." }
     }
@@ -110,7 +113,7 @@ function Get-WafScenarios {
             'number' { $execute.enabled = 1 }
         }
         $cases.Add("S2-enabled-$variant", @{
-            Account=@{Managed=@($execute); Expect='Investigate'; Reason='unknown enabled state'}
+            Account=@{Managed=@($execute); Expect='Investigate'; Reason=@('enabled state needs verification','unknown enabled state'); Exclude='has 0 enabled'}
             Zone1=@{Managed=@($execute); Expect='Investigate'; Reason='unknown enabled state'}
         })
     }
@@ -241,6 +244,53 @@ function Get-WafScenarios {
         Zone1=@{Managed=@($paid); Expect='Error'; Reason='HTTP 403'}
         AccountReads=@('custom')
         Errors=@('MP.SE.CF.1012')
+    })
+    $customReference = New-WafFixtureExecute 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+    $cases.Add('F5-free-default-account-caveats', @{
+        Account=@{
+            Managed=@($skipPaid,$skipFree,$skipCurrent); Custom=@($skipPhase,$customReference); Expect='Skipped'; ReasonCode='NotApplicable'
+            Reason=@('no enabled account-level','MP\.SE\.CF\.1012','could affect zone deployments','managed-phase skip targeting','custom-phase skip','unresolved custom ruleset reference')
+            Exclude='remaining rules in this entry point'
+        }
+        Zone1=@{
+            Plan=$freePlan; ManagedHttp=404; Expect='Investigate'
+            Reason=@('automatic Free deployment is not observable','Account configuration could affect this zone','managed-phase skip targeting','custom-phase skip','unresolved custom ruleset reference')
+            Exclude='remaining rules in this entry point'
+        }
+    })
+    $cases.Add('F5-free-default-zone-caveats', @{
+        Zone1=@{
+            Plan=$freePlan; ManagedHttp=404; Custom=@($skipPhase,$customReference); Expect='Investigate'
+            Reason=@('automatic Free deployment is not observable','Review zone configuration','custom-phase skip','unresolved custom ruleset reference')
+        }
+        Zone2=@{
+            Plan=$freePlan; Managed=@($skipFreeRule,$skipCurrent); Expect='Investigate'
+            Reason=@('Review zone configuration','managed-phase skip targeting','remaining rules in this entry point','position of the automatic deployment is unknown')
+        }
+    })
+    $arrayId = New-WafFixtureExecute $paidId
+    # A terminal LF is data in a JSON string. It invalidates a 32-character ID.
+    $invalidId = $paidId + [char]10
+    $cases.Add('S2-execute-id-terminal-lf', @{
+        Zone1=@{Managed=@(New-WafFixtureExecute $invalidId); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'; Reads=@('managed')}
+        Zone2=@{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+        Errors=@('MP.SE.CF.1012')
+    })
+    $cases.Add('F4-skip-id-terminal-lf', @{
+        Zone1=@{Managed=@((New-WafFixtureSkip @{rulesets=@($invalidId)}), $paid); Expect='Investigate'; Reason='unknown target'}
+        Zone2=@{Managed=@((New-WafFixtureSkip @{rules=@{$invalidId=@($ruleId)}}), $paid); Expect='Investigate'; Reason='unknown target'}
+    })
+    $arrayId.action_parameters.id = @($paidId)
+    $cases.Add('S2-invalid-execute-id', @{
+        Zone1=@{Managed=@($arrayId); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'; Reads=@('managed')}
+        Zone2=@{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+        Errors=@('MP.SE.CF.1012')
+    })
+    $cases.Add('S2-invalid-account-execute-id', @{
+        Account=@{Managed=@(New-WafFixtureExecute 'invalid'); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'}
+        Zone1=@{Managed=@($paid); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'}
+        AccountReads=@('managed','custom','managed')
+        Errors=@('MP.SE.CF.1011','MP.SE.CF.1012')
     })
     foreach ($case in $cases.Values) {
         $case.Ids = @()

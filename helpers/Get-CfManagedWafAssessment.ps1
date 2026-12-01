@@ -73,6 +73,7 @@ function Get-CfManagedWafAssessment {
         UnknownCount = $unknownCount
         CleanExecute = $enabledCount -gt 0 -and $reasons.Count -eq 0
         Reasons = @($reasons | Select-Object -Unique)
+        EntryPointCaveats = @($precedingSkips | Select-Object -Unique)
         CrossScope = @($crossScope | Select-Object -Unique)
     }
 }
