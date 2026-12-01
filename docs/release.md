@@ -1,13 +1,13 @@
 # First release decision
 
-[Issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) tracks the twelve first-release checks. [PR #4](https://github.com/SamErde/maester-pack-for-cloudflare/pull/4) merged the implementation and its reviewed live evidence. Manifest version `0.1.0` is the proposed first release, with tag `v0.1.0`. The pack is unreleased and unlisted.
+[Issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) tracks the twelve first-release checks. [PR #4](https://github.com/SamErde/maester-pack-for-cloudflare/pull/4) merged the implementation and its reviewed live evidence. Manifest version `0.1.0` is the proposed first release, with tag `v0.1.0`. At the December 1, 2026 pre-release review the pack was untagged and unlisted.
 
 ## Before the maintainer's decision
 
 1. Run `Test-MtPack -Path .` on stable Maester 3.0.0. Require a valid pack with zero errors and warnings.
-2. Run the [synthetic suite](../validation/README.md) and verify the PR checks on the final head. Verify the push-to-main validation on the exact merged release candidate.
+2. Run the [synthetic suite](../validation/README.md) and verify the PR checks on the final head.
 3. Check the candidate against the [protected live evidence](live-validation.md). Revalidate changes to executable or API behavior using that procedure. Record limits on token visibility, Free-plan WAF and unavailable R2 jurisdictions.
-4. Assess review feedback, resolve addressed findings and merge through the PR. Record the merged SHA, pack version, validations and remaining coverage limits. Present this receipt to the maintainer for a release decision.
+4. Assess review feedback, resolve addressed findings and merge through the PR. Verify the push-to-main validation on the exact merged candidate, then record the merged SHA, pack version, validations and remaining coverage limits. Present this receipt to the maintainer for a release decision.
 
 ## After release approval
 
