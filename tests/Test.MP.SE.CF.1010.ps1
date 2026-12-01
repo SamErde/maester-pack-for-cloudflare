@@ -1,11 +1,7 @@
 function Get-CfR2CustomDomainInstance {
     [CmdletBinding()]
     param()
-    foreach ($bucket in (Get-CfBuckets)) {
-        $title = if ($bucket.Unavailable) { "R2 $($bucket.Jurisdiction) jurisdiction inventory unavailable" } else { "R2 bucket $($bucket.Name) custom-domain exposure" }
-        $id = if ($bucket.Unavailable) { "$($bucket.Jurisdiction).access-unavailable" } else { "$($bucket.Jurisdiction).$($bucket.Name)" }
-        [pscustomobject]@{ Id = $id; Title = $title; Data = $bucket }
-    }
+    Get-CfR2BucketInstance -Exposure 'custom-domain'
 }
 
 function Test-CfR2CustomDomains {
@@ -30,8 +26,7 @@ function Test-CfR2CustomDomains {
 
     $bucket = $Instance.Data
     if ($bucket.Unavailable) {
-        $responseCode = "HTTP $($bucket.HttpStatus)$(if ($bucket.ApiCode) { ", Cloudflare code $($bucket.ApiCode)" })"
-        Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason "R2 $($bucket.Jurisdiction) jurisdiction bucket inventory could not be read ($responseCode). Bucket coverage is incomplete; verify whether this jurisdiction is available to the account."
+        Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason $Instance.Data.Reason
         return
     }
     $accountId = (Get-MtConnectionState).AccountId

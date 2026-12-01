@@ -1,0 +1,305 @@
+# Each zone fixture supplies plan/deployment evidence and its expected instance result.
+# An omitted account or zone rules list is a successful read of an empty entry point.
+function New-WafFixtureExecute {
+    param([string]$Id, $Expression = 'true', $Enabled = $true)
+    @{action='execute'; enabled=$Enabled; expression=$Expression; action_parameters=@{id=$Id}}
+}
+
+function New-WafFixtureSkip {
+    param($Parameters, $Enabled = $true)
+    @{action='skip'; enabled=$Enabled; expression='(http.host eq "zone1.example")'; action_parameters=$Parameters}
+}
+
+function Set-WafFixtureResponse {
+    param($Envelope, $Path, $Query, $Jurisdiction, $Case)
+    if ($Path -eq 'zones') {
+        if (-not $Case.Zone2) { $Envelope.result_info.total_pages = 1 }
+        $zone = $Envelope.result[0]
+        $fixture = if ($zone.id -eq $zone1) { $Case.Zone1 } else { $Case.Zone2 }
+        foreach ($property in 'plan','paused','status','type') {
+            if ($fixture.Contains($property)) { $zone.$property = $fixture[$property] }
+        }
+        if ($fixture.Contains('Meta')) { $zone | Add-Member -NotePropertyName meta -NotePropertyValue $fixture.Meta -Force }
+        foreach ($property in $fixture.Omit) { $zone.PSObject.Properties.Remove($property) }
+        return
+    }
+    if ($Path -notmatch '/rulesets/phases/http_request_firewall_(managed|custom)/entrypoint$') { return }
+    $phase = $Matches[1]
+    $scope = if ($Path.StartsWith('accounts/')) { $Case.Account } elseif ($Path.StartsWith("zones/$zone1/")) { $Case.Zone1 } else { $Case.Zone2 }
+    if ($scope -and $scope["${phase}Http"]) {
+        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$scope["${phase}Http"])
+        throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic WAF phase response', $response)
+    }
+    $Envelope.result.rules = @()
+    if ($scope -and $scope.Contains($phase)) { $Envelope.result.rules = [object[]]$scope[$phase] }
+}
+
+function Assert-WafFixtureRow {
+    param($Rows, $Id, $Fixture)
+    $row = @($Rows | Where-Object Id -eq $Id)
+    if ($row.Count -ne 1 -or $row[0].Result -ne $Fixture.Expect) {
+        throw "Expected $Id to be $($Fixture.Expect), got [$($row.Result -join ', ')]."
+    }
+    if ($Fixture.ReasonCode -and $row[0].ReasonCode -ne $Fixture.ReasonCode) {
+        throw "Expected $Id reason $($Fixture.ReasonCode), got $($row[0].ReasonCode)."
+    }
+    $detail = "$($row[0].ResultDetail.TestResult) $($row[0].ReasonDetail)"
+    foreach ($pattern in $Fixture.Reason) {
+        if ($detail -notmatch $pattern) { throw "$Id lacks expected reason [$pattern]: $detail" }
+    }
+    if ($Fixture.Exclude -and $detail -match $Fixture.Exclude) { throw "$Id has unexpected reason [$($Fixture.Exclude)]: $detail" }
+}
+
+function Assert-WafFixture {
+    param($Rows, $Case)
+    if ($Case.Account.Expect) { Assert-WafFixtureRow $Rows 'MP.SE.CF.1011' $Case.Account }
+    foreach ($key in 'Zone1', 'Zone2') {
+        $fixture = $Case[$key]
+        if (-not $fixture) { continue }
+        $id = if ($key -eq 'Zone1') { $zone1 } else { $zone2 }
+        Assert-WafFixtureRow $Rows "MP.SE.CF.1012.$id" $fixture
+        foreach ($phase in 'managed','custom') {
+            $count = [int]$global:CfCalls["default|zones/$id/rulesets/phases/http_request_firewall_${phase}/entrypoint"]
+            $expected = if ($fixture.Contains('Reads')) { [int]($phase -in $fixture.Reads) } else { 1 }
+            if ($count -ne $expected) { throw "$id $phase phase was read $count time(s), expected $expected." }
+        }
+    }
+    foreach ($phase in 'managed', 'custom') {
+        $expected = if ($Case.Contains('AccountReads')) { @($Case.AccountReads | Where-Object { $_ -eq $phase }).Count } else { 1 }
+        $count = [int]$global:CfCalls["default|accounts/$accountId/rulesets/phases/http_request_firewall_${phase}/entrypoint"]
+        if ($count -ne $expected) { throw "Account $phase phase was read $count time(s), expected $expected." }
+    }
+    if (@($global:CfCalls.Keys | Where-Object { $_ -match '/rulesets(?:\?|$|/[0-9a-f]{32})' }).Count) {
+        throw 'A deployment assessment queried ruleset catalog data.'
+    }
+}
+
+function Get-WafScenarios {
+    $cases = [ordered]@{}
+    $paidId = 'efb7b8c949ac4650a09736fc376e9aee'
+    $freeId = '77454fe2d30c4220b5701f6fdfb893ba'
+    $ruleId = 'd9e350f1b72d4730899c8a420e48a85d'
+    $paid = New-WafFixtureExecute $paidId
+    $free = New-WafFixtureExecute $freeId
+    $enterprise = New-WafFixtureExecute $paidId '((cf.zone.name eq "zone2.example") and cf.zone.plan eq "ENT")'
+    $freePlan = @{legacy_id='free';name='Free Website'}
+    $enterprisePlan = @{legacy_id='enterprise';name='Enterprise'}
+    $skipPaid = New-WafFixtureSkip @{rulesets=@($paidId)}
+    $skipFree = New-WafFixtureSkip @{rulesets=@($freeId)}
+    $skipPaidRule = New-WafFixtureSkip @{rules=@{$paidId=@($ruleId)}}
+    $skipFreeRule = New-WafFixtureSkip @{rules=@{$freeId=@($ruleId)}}
+    $skipCurrent = New-WafFixtureSkip @{ruleset='current'}
+    $skipPhase = New-WafFixtureSkip @{phases=@('http_request_firewall_managed')}
+
+    foreach ($variant in 'missing','blank','boolean','mixedcase') {
+        $execute = New-WafFixtureExecute $paidId
+        switch ($variant) {
+            'missing' { $execute.Remove('expression') }
+            'blank' { $execute.expression = '   ' }
+            'boolean' { $execute.expression = $true }
+            'mixedcase' { $execute.expression = 'True' }
+        }
+        $zoneReason = if ($variant -eq 'mixedcase') { 'expression.*literal true' } else { 'expression.*missing, blank or not a string' }
+        $accountReason = if ($variant -eq 'mixedcase') { 'expression.*Enterprise predicate' } else { $zoneReason }
+        $cases.Add("S2-zone-expression-$variant", @{Zone1=@{Managed=@($execute); Expect='Investigate'; Reason=$zoneReason}})
+        $cases.Add("S2-account-expression-$variant", @{Account=@{Managed=@($execute); Expect='Investigate'; Reason=$accountReason}})
+    }
+    $cases.Add('S2-trimmed-literal-control', @{Zone1=@{Managed=@(New-WafFixtureExecute $paidId '  true '); Expect='Passed'; Reason='unconditional'}})
+    foreach ($variant in 'missing','string','number') {
+        $execute = New-WafFixtureExecute $paidId
+        switch ($variant) {
+            'missing' { $execute.Remove('enabled') }
+            'string' { $execute.enabled = 'false' }
+            'number' { $execute.enabled = 1 }
+        }
+        $cases.Add("S2-enabled-$variant", @{
+            Account=@{Managed=@($execute); Expect='Investigate'; Reason=@('enabled state needs verification','unknown enabled state'); Exclude='has 0 enabled'}
+            Zone1=@{Managed=@($execute); Expect='Investigate'; Reason='unknown enabled state'}
+        })
+    }
+
+    $withOverride = New-WafFixtureExecute $paidId $enterprise.expression
+    $withOverride.action_parameters.overrides = @{action='log'}
+    $cases.Add('F3-independent-local-execution', @{
+        Account=@{Managed=@($withOverride); Expect='Investigate'; Reason=@('Enterprise predicate','overrides')}
+        Zone1=@{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+        Zone2=@{Expect='Failed'; Reason='No applicable enabled deployment'}
+    })
+    $cases.Add('F3-account-only-plan-eligibility', @{
+        Account=@{Managed=@($enterprise); Expect='Investigate'; Reason='Enterprise predicate'}
+        Zone1=@{Plan=@{name='Business'}; Expect='Failed'; Reason='No applicable enabled deployment'}
+        Zone2=@{Plan=$enterprisePlan; Expect='Investigate'; Reason='Only the account.*Enterprise selector'}
+    })
+    $cases.Add('F3-account-custom-skip', @{
+        Account=@{Custom=@($skipPhase)}
+        Zone1=@{Managed=@($paid); Expect='Investigate'; Reason='account-level custom-phase skip'}
+    })
+    $cases.Add('F3-account-custom-reference', @{
+        Account=@{Custom=@(New-WafFixtureExecute 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee')}
+        Zone1=@{Managed=@($paid); Expect='Investigate'; Reason='account-level unresolved custom ruleset reference'}
+    })
+
+    foreach ($target in 'rulesets','rules','current') {
+        $skip = switch ($target) { 'rulesets' { $skipPaid }; 'rules' { $skipPaidRule }; 'current' { $skipCurrent } }
+        $cases.Add("F4-zone-order-$target", @{
+            Zone1=@{Managed=@($skip,$paid); Expect='Investigate'; Reason='managed-phase skip'}
+            Zone2=@{Managed=@($paid,$skip); Expect='Passed'; Reason='unconditional'}
+        })
+        foreach ($position in 'before','after') {
+            $rules = if ($position -eq 'before') { $skip,$enterprise } else { $enterprise,$skip }
+            $account = @{Managed=$rules; Expect='Investigate'; Reason='Enterprise predicate'}
+            if ($position -eq 'before') { $account.Reason=@('Enterprise predicate','managed-phase skip') }
+            else { $account.Exclude='managed-phase skip' }
+            $local = if ($target -eq 'current') {
+                @{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+            } else {
+                @{Managed=@($paid); Expect='Investigate'; Reason='account-level managed-phase skip targeting'}
+            }
+            $cases.Add("F4-account-$position-$target", @{Account=$account; Zone1=$local})
+        }
+    }
+    $cases.Add('F4-disabled-and-unrelated', @{
+        Account=@{Managed=@($skipFreeRule,$enterprise); Expect='Investigate'; Reason='Enterprise predicate'; Exclude='managed-phase skip'}
+        Zone1=@{Managed=@((New-WafFixtureSkip @{rulesets=@($paidId)} $false),$paid); Expect='Passed'; Reason='unconditional'}
+        Zone2=@{Managed=@($skipFree,$paid); Expect='Passed'; Reason='unconditional'}
+    })
+    $cases.Add('F4-unknown-skip-enabled', @{
+        Account=@{Managed=@((New-WafFixtureSkip @{ruleset='current'} 'false'),$enterprise); Expect='Investigate'; Reason='skip.*unknown enabled state'}
+        Zone1=@{Managed=@((New-WafFixtureSkip @{rulesets=@($paidId)} 0),$paid); Expect='Investigate'; Reason='skip.*unknown enabled state'}
+    })
+    $cases.Add('F4-historical-malformed-skip', @{
+        Account=@{Managed=@(@{action='skip';enabled=$true;expression='true';action_parameters=@{rulesets=@{$paidId=@()}}},$enterprise); Expect='Investigate'; Reason='skip with an unknown target'}
+        Zone1=@{Managed=@($paid); Expect='Investigate'; Reason='account-level managed-phase skip with an unknown target'}
+    })
+
+    $cases.Add('F5-mixed-visible-targets', @{
+        Zone1=@{Plan=$freePlan; Managed=@($free); Expect='Passed'; Reason=@('Free Managed Ruleset','unconditional')}
+        Zone2=@{Plan=@{name='Professional Website';legacy_id='unrecognized'}; Managed=@($paid); Expect='Passed'; Reason=@('Pro plan','Cloudflare Managed Ruleset')}
+    })
+    $cases.Add('F5-crossed-targets', @{
+        Zone1=@{Plan=$freePlan; Managed=@($paid); Expect='Investigate'; Reason='automatic Free deployment is not observable'}
+        Zone2=@{Plan=@{legacy_id='business'}; Managed=@($free); Expect='Failed'; Reason=@('Business plan','No applicable enabled deployment')}
+    })
+    $cases.Add('F5-free-404-and-disabled', @{
+        Zone1=@{Plan=$freePlan; ManagedHttp=404; Expect='Investigate'; Reason='automatic Free deployment is not observable'}
+        Zone2=@{Plan=$freePlan; Managed=@(New-WafFixtureExecute $freeId 'true' $false); Expect='Failed'; Reason='visible target execute is disabled'}
+    })
+    $cases.Add('F5-free-exception-target', @{
+        Zone1=@{Plan=$freePlan; Managed=@($skipPaidRule,$free); Expect='Passed'; Reason='unconditional'}
+        Zone2=@{Plan=$freePlan; Managed=@($skipFreeRule,$free); Expect='Investigate'; Reason='managed-phase skip targeting'}
+    })
+    $cases.Add('F5-account-exception-target', @{
+        Account=@{Managed=@($skipFree)}
+        Zone1=@{Plan=$freePlan; Managed=@($free); Expect='Investigate'; Reason='account-level managed-phase skip targeting'}
+        Zone2=@{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+    })
+    $cases.Add('F5-inactive-precedence', @{
+        Zone1=@{Plan=$freePlan; Status='pending'; Expect='Failed'; Reason=@('Free Managed Ruleset','status is pending'); Reads=@()}
+        Zone2=@{Type='internal'; Paused=$true; Plan=$freePlan; Expect='Skipped'; Reason='internal DNS'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-paused-mixed-plans', @{
+        Zone1=@{Plan=$freePlan; Paused=$true; Expect='Failed'; Reason=@('Free Managed Ruleset','paused'); Reads=@()}
+        Zone2=@{Paused=$true; Expect='Failed'; Reason=@('Pro plan','paused'); Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-unknown-conflicting-plans', @{
+        Zone1=@{Plan=@{name='Unsupported';legacy_id='other'}; Expect='Investigate'; Reason='Unknown plan evidence'; Reads=@()}
+        Zone2=@{Plan=@{name='Enterprise';legacy_id='pro'}; Expect='Investigate'; Reason='Conflicting plan evidence'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-unknown-zone-type', @{
+        Zone1=@{Omit=@('type'); Managed=@($paid); Expect='Investigate'; Reason='missing or unrecognized zone type'; Reads=@()}
+        Zone2=@{Type='future'; Paused=$true; Expect='Investigate'; Reason='public WAF coverage applies'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-unknown-pause-state', @{
+        Zone1=@{Omit=@('paused'); Managed=@($paid); Expect='Investigate'; Reason='pause state is missing or malformed'; Reads=@()}
+        Zone2=@{Paused='true'; Managed=@($paid); Expect='Investigate'; Reason='pause state is missing or malformed'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-dns-only-public', @{
+        Zone1=@{Plan=$freePlan; Omit=@('paused'); Meta=@{dns_only=$true}; Managed=@($free); Expect='Failed'; Reason=@('Free Managed Ruleset','configured for DNS only'); Reads=@()}
+        Zone2=@{Paused=$false; Meta=@{dns_only=$false}; Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+    })
+    $cases.Add('F5-invalid-dns-only-state', @{
+        Zone1=@{Meta=@{dns_only='true'}; Managed=@($paid); Expect='Investigate'; Reason='DNS-only flag is malformed'; Reads=@()}
+        Zone2=@{Type='internal'; Omit=@('paused'); Meta=@{dns_only=$true}; Expect='Skipped'; Reason='internal DNS'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-incomplete-pause-status-precedence', @{
+        Zone1=@{Paused=0; Status='moved'; Expect='Failed'; Reason='status is moved'; Reads=@()}
+        Zone2=@{Omit=@('paused','status'); Expect='Error'; Reason='did not return the status'; Reads=@()}
+        AccountReads=@()
+        Errors=@('MP.SE.CF.1012')
+    })
+    $cases.Add('F5-failed-phase-reads', @{
+        Zone1=@{Plan=$freePlan; ManagedHttp=403; Expect='Error'; Reason='HTTP 403'; Reads=@('managed')}
+        Zone2=@{Managed=@($paid); CustomHttp=403; Expect='Error'; Reason='HTTP 403'}
+        AccountReads=@()
+        Errors=@('MP.SE.CF.1012','MP.SE.CF.1012')
+    })
+    $cases.Add('F3-account-read-error', @{
+        Account=@{CustomHttp=403}
+        Zone1=@{Managed=@($paid); Expect='Error'; Reason='HTTP 403'}
+        AccountReads=@('custom')
+        Errors=@('MP.SE.CF.1012')
+    })
+    $customReference = New-WafFixtureExecute 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+    $cases.Add('F5-free-default-account-caveats', @{
+        Account=@{
+            Managed=@($skipPaid,$skipFree,$skipCurrent); Custom=@($skipPhase,$customReference); Expect='Skipped'; ReasonCode='NotApplicable'
+            Reason=@('no enabled account-level','MP\.SE\.CF\.1012','could affect zone deployments','managed-phase skip targeting','custom-phase skip','unresolved custom ruleset reference')
+            Exclude='remaining rules in this entry point'
+        }
+        Zone1=@{
+            Plan=$freePlan; ManagedHttp=404; Expect='Investigate'
+            Reason=@('automatic Free deployment is not observable','Account configuration could affect this zone','managed-phase skip targeting','custom-phase skip','unresolved custom ruleset reference')
+            Exclude='remaining rules in this entry point'
+        }
+    })
+    $cases.Add('F5-free-default-zone-caveats', @{
+        Zone1=@{
+            Plan=$freePlan; ManagedHttp=404; Custom=@($skipPhase,$customReference); Expect='Investigate'
+            Reason=@('automatic Free deployment is not observable','Review zone configuration','custom-phase skip','unresolved custom ruleset reference')
+        }
+        Zone2=@{
+            Plan=$freePlan; Managed=@($skipFreeRule,$skipCurrent); Expect='Investigate'
+            Reason=@('Review zone configuration','managed-phase skip targeting','remaining rules in this entry point','position of the automatic deployment is unknown')
+        }
+    })
+    $arrayId = New-WafFixtureExecute $paidId
+    # A terminal LF is data in a JSON string. It invalidates a 32-character ID.
+    $invalidId = $paidId + [char]10
+    $cases.Add('S2-execute-id-terminal-lf', @{
+        Zone1=@{Managed=@(New-WafFixtureExecute $invalidId); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'; Reads=@('managed')}
+        Zone2=@{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+        Errors=@('MP.SE.CF.1012')
+    })
+    $cases.Add('F4-skip-id-terminal-lf', @{
+        Zone1=@{Managed=@((New-WafFixtureSkip @{rulesets=@($invalidId)}), $paid); Expect='Investigate'; Reason='unknown target'}
+        Zone2=@{Managed=@((New-WafFixtureSkip @{rules=@{$invalidId=@($ruleId)}}), $paid); Expect='Investigate'; Reason='unknown target'}
+    })
+    $arrayId.action_parameters.id = @($paidId)
+    $cases.Add('S2-invalid-execute-id', @{
+        Zone1=@{Managed=@($arrayId); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'; Reads=@('managed')}
+        Zone2=@{Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+        Errors=@('MP.SE.CF.1012')
+    })
+    $cases.Add('S2-invalid-account-execute-id', @{
+        Account=@{Managed=@(New-WafFixtureExecute 'invalid'); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'}
+        Zone1=@{Managed=@($paid); Expect='Error'; Reason='WAF execute rule without a valid ruleset ID'}
+        AccountReads=@('managed','custom','managed')
+        Errors=@('MP.SE.CF.1011','MP.SE.CF.1012')
+    })
+    foreach ($case in $cases.Values) {
+        $case.Ids = @()
+        $case.Rows = 0
+        if ($case.Account.Expect) { $case.Ids += 'MP.SE.CF.1011'; $case.Rows++ }
+        if ($case.Zone1) { $case.Ids += 'MP.SE.CF.1012'; $case.Rows++ }
+        if ($case.Zone2) { $case.Rows++ }
+        $case.Arrange = ${function:Set-WafFixtureResponse}
+        $case.Assert = ${function:Assert-WafFixture}
+    }
+    $cases
+}

@@ -21,13 +21,8 @@ function Get-CfPagedItems {
         if ($null -ne $response.result_info.page -and [int]$response.result_info.page -ne $page) {
             throw "Cloudflare returned the wrong page for $Path page $page."
         }
-        if ($response.result_info -and $response.result_info.PSObject.Properties['count']) {
-            $reportedCount = [double]$response.result_info.count
-            if ($response.result_info.count -isnot [ValueType] -or [double]::IsNaN($reportedCount) -or
-                [double]::IsInfinity($reportedCount) -or [math]::Floor($reportedCount) -ne $reportedCount -or
-                $reportedCount -ne $items.Count) {
-                throw "Cloudflare page $page does not match its reported count for $Path."
-            }
+        if (-not (Test-CfPageCount $response.result_info $items.Count)) {
+            throw "Cloudflare page $page does not match its reported count for $Path."
         }
         $pageSize = if ($null -ne $response.result_info.per_page) { [int]$response.result_info.per_page } else { 50 }
         if ($pageSize -lt 1) { throw "Cloudflare returned an invalid page size for $Path." }

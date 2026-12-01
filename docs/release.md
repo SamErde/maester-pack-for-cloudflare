@@ -6,7 +6,7 @@
 
 1. Run `Test-MtPack -Path .` on stable Maester 3.0.0. Require a valid pack with zero errors and warnings.
 2. Run the [synthetic suite](../validation/README.md) and verify the PR checks on the final head.
-3. Record the protected preflight SHA and run link. Separately record the privately inspected SHA, check families inspected and any targeted recheck on a later SHA. Identify how each revision was established and mark any unverified SHA as unknown. When reusing evidence, compare those revisions with the candidate and explain which observations still apply. Revalidate changes to executable or API behavior using the [live validation procedure](live-validation.md). Record limits on token visibility, Free-plan WAF and unavailable R2 jurisdictions.
+3. Record the protected preflight SHA and run link. Separately record the privately inspected SHA, check families inspected and any targeted recheck on a later SHA. Identify how each revision was established and mark any unverified SHA as unknown. When reusing evidence, compare those revisions with the candidate and explain which observations still apply. Revalidate changes to executable or API behavior using the [live validation procedure](live-validation.md). Record limits on token visibility, Free default deployment visibility, paid WAF coverage and unavailable R2 jurisdictions.
 4. Assess review feedback, resolve addressed findings and merge through the PR. Verify the push-to-main validation on the exact merged candidate, then record the merged SHA, pack version, validations and remaining coverage limits. Present this receipt to the maintainer for a release decision.
 
 ## After release approval

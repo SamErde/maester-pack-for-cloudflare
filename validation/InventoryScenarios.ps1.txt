@@ -1,0 +1,259 @@
+# Match the complete row ID so an error on a neighboring instance cannot satisfy the assertion.
+function Assert-InventoryRow {
+    param($Rows, $Id, $Result, $Text, $Title)
+    $row = @($Rows | Where-Object Id -ceq $Id)
+    if ($row.Count -ne 1 -or $row[0].Result -ne $Result) {
+        throw "Expected one $Result row for $Id. Found [$($row.Result -join ', ')]."
+    }
+    $detail = if ($Result -eq 'Error') { $row[0].ReasonDetail } else { $row[0].ResultDetail.TestResult }
+    if ($Text -and -not ([string]$detail).Contains($Text)) { throw "$Id omitted [$Text] from [$detail]." }
+    if ($Title -and $row[0].Title -cne $Title) { throw "$Id title was [$($row[0].Title)], expected [$Title]." }
+}
+
+function Get-InventoryScenarios {
+    $cases = [ordered]@{}
+    $r2Ids = @('MP.SE.CF.1009', 'MP.SE.CF.1010')
+    foreach ($kind in 'string', 'missing', 'number') {
+        $cases.Add("S1-$kind", @{
+            Rows = 5
+            Ids = @('MP.SE.CF.1006', 'MP.SE.CF.1007', 'MP.SE.CF.1009')
+            Errors = @('MP.SE.CF.1006', 'MP.SE.CF.1007', 'MP.SE.CF.1009')
+            Kind = $kind
+            Arrange = {
+                param($envelope, $path, $query, $jurisdiction, $case)
+                if ($path -eq "accounts/$accountId") {
+                    $target = $envelope.result.settings
+                    $field = 'enforce_twofactor'
+                } elseif ($path -like '*/members' -and $envelope.result[0].id -eq $member1) {
+                    $target = $envelope.result[0].user
+                    $field = 'two_factor_authentication_enabled'
+                } elseif ($path -like '*/first-bucket/domains/managed') {
+                    $target = $envelope.result
+                    $field = 'enabled'
+                } else { return }
+                switch ($case.Kind) {
+                    'string'  { $target[$field] = 'false' }
+                    'missing' { $target.Remove($field) }
+                    'number'  { $target[$field] = 1 }
+                }
+            }
+            Assert = {
+                param($rows)
+                Assert-InventoryRow $rows MP.SE.CF.1006 Error "Boolean enforce_twofactor setting for account $accountId"
+                Assert-InventoryRow $rows "MP.SE.CF.1007.$member1" Error 'Boolean two_factor_authentication_enabled value for member member1@example.test'
+                Assert-InventoryRow $rows "MP.SE.CF.1007.$member2" Failed 'two_factor_authentication_enabled = **False**'
+                Assert-InventoryRow $rows MP.SE.CF.1009.default.first-bucket Error 'Boolean r2.dev enabled state for bucket first-bucket'
+                Assert-InventoryRow $rows MP.SE.CF.1009.default.second-bucket Passed 'r2.dev enabled = **False**'
+            }
+        })
+    }
+    $cases.Add('S1-account-off-member-booleans', @{
+        Rows = 3; Ids = @('MP.SE.CF.1006', 'MP.SE.CF.1007')
+        Arrange = { param($e, $path) if ($path -eq "accounts/$accountId") { $e.result.settings.enforce_twofactor = $false } }
+        Assert = {
+            param($rows)
+            Assert-InventoryRow $rows MP.SE.CF.1006 Failed 'enforce_twofactor = **False**'
+            Assert-InventoryRow $rows "MP.SE.CF.1007.$member1" Passed 'two_factor_authentication_enabled = **True**'
+            Assert-InventoryRow $rows "MP.SE.CF.1007.$member2" Failed 'two_factor_authentication_enabled = **False**'
+        }
+    })
+    foreach ($private in $false, $true) {
+        $cases.Add("S1-r2-private-$private", @{
+            Rows = 2; Ids = @('MP.SE.CF.1009'); Parameters = @{ R2MustBePrivate = $private }
+            Assert = {
+                param($rows, $case)
+                $expected = if ($case.Parameters.R2MustBePrivate) { 'Failed' } else { 'Investigate' }
+                Assert-InventoryRow $rows MP.SE.CF.1009.default.first-bucket $expected 'r2.dev enabled = **True**'
+                Assert-InventoryRow $rows MP.SE.CF.1009.default.second-bucket Passed 'r2.dev enabled = **False**'
+            }
+        })
+    }
+
+    foreach ($total in $false, $true, 0, 1) {
+        $cases.Add("S4-total-$total", @{
+            Rows = 2
+            Ids = $r2Ids
+            Errors = if ($total -is [bool]) { $r2Ids } else { @() }
+            Total = $total
+            Arrange = {
+                param($e, $path, $query, $jurisdiction, $case)
+                if ($path -notlike '*/r2/buckets' -or $jurisdiction -ne 'default') { return }
+                if (-not $case.Total) { $e.result.buckets = @() }
+                $e.result_info = @{ total_count = $case.Total }
+            }
+            Assert = {
+                param($rows, $case)
+                foreach ($id in $case.Ids) {
+                    if ($case.Total -is [bool]) {
+                        Assert-InventoryRow $rows $id Error 'valid R2 bucket total for default'
+                    } elseif ($case.Total -eq 0) {
+                        Assert-InventoryRow $rows $id Skipped
+                    } else {
+                        $result = if ($id -eq 'MP.SE.CF.1009') { 'Investigate' } else { 'Passed' }
+                        Assert-InventoryRow $rows "$id.default.first-bucket" $result
+                    }
+                }
+                $domainReads = @($global:CfCalls.Keys -like '*/domains/*')
+                $expected = if ($case.Total -isnot [bool] -and $case.Total -eq 1) { 2 } else { 0 }
+                if ($domainReads.Count -ne $expected) { throw "Expected $expected bucket domain reads, got $domainReads." }
+            }
+        })
+    }
+
+    foreach ($filter in 'all', 'first-bucket', 'absent-bucket') {
+        $cases.Add("M1-jurisdiction-$filter", @{
+            Rows = if ($filter -eq 'all') { 8 } else { 2 }
+            Ids = $r2Ids
+            Errors = if ($filter -eq 'absent-bucket') { $r2Ids } else { @() }
+            ServiceSetting = if ($filter -ne 'all') { @{ BucketName = $filter } } else { @{} }
+            Arrange = {
+                param($e, $path, $query, $jurisdiction)
+                if ($path -notlike '*/r2/buckets' -or $jurisdiction -notin 'fedramp', 'fedramp-high') { return }
+                $status = if ($jurisdiction -eq 'fedramp') { 403 } else { 400 }
+                $response = [System.Net.Http.HttpResponseMessage]::new($status)
+                $failure = [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic jurisdiction failure', $response)
+                $record = [System.Management.Automation.ErrorRecord]::new($failure, 'SyntheticJurisdiction', 'InvalidOperation', $null)
+                if ($status -eq 403) {
+                    $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"errors":[{"code":10003}]}')
+                }
+                throw $record
+            }
+            Assert = {
+                param($rows, $case)
+                $filter = $case.ServiceSetting.BucketName
+                foreach ($id in $case.Ids) {
+                    if ($filter -eq 'absent-bucket') {
+                        Assert-InventoryRow $rows $id Error 'R2 bucket absent-bucket was not returned'
+                        continue
+                    }
+                    $managed = $id -eq 'MP.SE.CF.1009'
+                    $exposure = if ($managed) { 'r2.dev' } else { 'custom-domain' }
+                    $first = if ($managed) { 'Investigate' } else { 'Passed' }
+                    Assert-InventoryRow $rows "$id.default.first-bucket" $first '' "R2 bucket first-bucket $exposure exposure"
+                    if ($filter) { continue }
+                    $second = if ($managed) { 'Passed' } else { 'Investigate' }
+                    Assert-InventoryRow $rows "$id.default.second-bucket" $second '' "R2 bucket second-bucket $exposure exposure"
+                    foreach ($jurisdiction in 'fedramp', 'fedramp-high') {
+                        $codes = if ($jurisdiction -eq 'fedramp') { 'HTTP 403, Cloudflare code 10003' } else { 'HTTP 400' }
+                        $reason = "R2 $jurisdiction jurisdiction bucket inventory could not be read ($codes). Bucket coverage is incomplete; verify whether this jurisdiction is available to the account."
+                        Assert-InventoryRow $rows "$id.$jurisdiction.access-unavailable" Skipped $reason "R2 $jurisdiction jurisdiction inventory unavailable"
+                    }
+                }
+                $domainReads = @($global:CfCalls.Keys -like '*/domains/*')
+                if (@($domainReads -notlike 'default|*').Count) { throw 'Unavailable jurisdiction received a domain read.' }
+                $expected = if ($filter -eq 'absent-bucket') { 0 } elseif ($filter) { 2 } else { 4 }
+                if ($domainReads.Count -ne $expected) { throw "Expected $expected bucket domain reads, got $domainReads." }
+            }
+        })
+    }
+
+    # Exercise identical count/length pairs on both endpoints; keep their page termination independent.
+    foreach ($sample in @(
+        @{ Key = 'bool-one'; Count = $true; Length = 1 }, @{ Key = 'bool-zero'; Count = $false; Length = 0 },
+        @{ Key = 'string'; Count = '1'; Length = 1 }, @{ Key = 'fraction'; Count = 1.5; Length = 1 },
+        @{ Key = 'negative'; Count = -1; Length = 1 }, @{ Key = 'mismatch'; Count = 2; Length = 1 },
+        @{ Key = 'null'; Count = $null; Length = 0 },
+        @{ Key = 'one'; Count = 1; Length = 1; Valid = $true }, @{ Key = 'zero'; Count = 0; Length = 0; Valid = $true },
+        @{ Key = 'omitted'; Length = 1; Valid = $true }
+    )) {
+        $ids = @('MP.SE.CF.1005', 'MP.SE.CF.1007')
+        $cases.Add("M2-count-$($sample.Key)", @{
+            Rows = 2; Ids = $ids; Errors = if ($sample.Valid) { @() } else { $ids }
+            Sample = $sample
+            Arrange = {
+                param($e, $path, $query, $jurisdiction, $case)
+                if ($path -ne 'zones' -and $path -notlike '*/members') { return }
+                if ($case.Sample.Length -eq 0) { $e.result = @() }
+                $info = @{ total_pages = 1 }
+                if ($case.Sample.ContainsKey('Count')) { $info['count'] = $case.Sample['Count'] }
+                # A deserialized object and a dictionary can both expose a count member.
+                $e.result_info = if ($path -eq 'zones') { [pscustomobject]$info } else { $info }
+            }
+            Assert = {
+                param($rows, $case)
+                if (-not $case.Sample.Valid) {
+                    Assert-InventoryRow $rows MP.SE.CF.1005 Error 'zone page 1 does not match its reported count'
+                    Assert-InventoryRow $rows MP.SE.CF.1007 Error "page 1 does not match its reported count for accounts/$accountId/members"
+                    if (@($global:CfCalls.Keys -like '*/dnssec').Count) { throw 'Invalid zone inventory triggered a DNSSEC read.' }
+                } elseif ($case.Sample.Length -eq 0) {
+                    foreach ($id in $case.Ids) { Assert-InventoryRow $rows $id Skipped }
+                } else {
+                    Assert-InventoryRow $rows "MP.SE.CF.1005.$zone1" Passed
+                    Assert-InventoryRow $rows "MP.SE.CF.1007.$member1" Passed
+                }
+            }
+        })
+    }
+
+    foreach ($mode in @(
+        @{ Name = 'live'; Fields = @{dnssec_presigned=$false; dnssec_multi_signer=$false}; Text = 'consistent with live signing' },
+        @{ Name = 'presigned'; Fields = @{dnssec_presigned=$true}; Text = 'Pre-signed mode is enabled' },
+        @{ Name = 'multi-signer'; Fields = @{dnssec_multi_signer=$true}; Text = 'Multi-signer mode is enabled' },
+        @{ Name = 'conflicting'; Fields = @{dnssec_presigned=$true; dnssec_multi_signer=$true}; Text = 'flags conflict' },
+        @{ Name = 'absent'; Fields = @{}; Text = 'signing mode is undetermined' },
+        @{ Name = 'one-false'; Fields = @{dnssec_presigned=$false}; Text = 'signing mode is undetermined' },
+        @{ Name = 'string'; Fields = @{dnssec_multi_signer='false'; dnssec_presigned=$false}; Text = 'signing mode is undetermined' },
+        @{ Name = 'disabled'; Fields = @{dnssec_presigned=$false; dnssec_multi_signer=$false}; Text = 'signing mode is undetermined' },
+        @{ Name = 'read-error'; Fields = @{} }
+    )) {
+        $cases.Add("F1-secondary-$($mode.Name)", @{
+            Rows = 2; Ids = @('MP.SE.CF.1005'); Errors = if ($mode.Name -eq 'read-error') { @('MP.SE.CF.1005') } else { @() }
+            Mode = $mode
+            Arrange = {
+                param($e, $path, $query, $jurisdiction, $case)
+                if ($path -eq 'zones' -and $e.result[0].id -eq $zone2) { $e.result[0].type = 'secondary' }
+                if ($path -ne "zones/$zone2/dnssec") { return }
+                if ($case.Mode.Name -eq 'read-error') { throw 'Synthetic secondary DNSSEC read failed' }
+                if ($case.Mode.Name -eq 'disabled') { $e.result.status = 'disabled' }
+                foreach ($field in $case.Mode.Fields.Keys) { $e.result[$field] = $case.Mode.Fields[$field] }
+            }
+            Assert = {
+                param($rows, $case)
+                Assert-InventoryRow $rows "MP.SE.CF.1005.$zone1" Passed 'status **active**'
+                if ($global:CfCalls["default|zones/$zone2/dnssec"] -ne 1) { throw 'Expected one secondary DNSSEC read.' }
+                if ($case.Mode.Name -eq 'read-error') {
+                    Assert-InventoryRow $rows "MP.SE.CF.1005.$zone2" Error "failed for zones/$zone2/dnssec"
+                } else {
+                    $status = if ($case.Mode.Name -eq 'disabled') { 'disabled' } else { 'active' }
+                    foreach ($text in "status **$status**", $case.Mode.Text, 'parent NS and DS', 'primary DNSKEY') {
+                        Assert-InventoryRow $rows "MP.SE.CF.1005.$zone2" Investigate $text
+                    }
+                }
+            }
+        })
+    }
+
+    foreach ($status in 'accepted', 'pending', 'omitted', 'undocumented') {
+        foreach ($sso in $false, $true) {
+            $cases.Add("F2-$status-sso-$sso", @{
+                Rows = 2; Ids = @('MP.SE.CF.1007'); Status = $status
+                Parameters = @{ DashboardSsoEnforced = $sso }
+                Arrange = {
+                    param($e, $path, $query, $jurisdiction, $case)
+                    if ($path -notlike '*/members' -or $e.result[0].id -ne $member1) { return }
+                    if ($case.Status -eq 'omitted') { $e.result[0].Remove('status') } else { $e.result[0].status = $case.Status }
+                    if ($case.Status -ne 'accepted' -or $case.Parameters.DashboardSsoEnforced) {
+                        $e.result[0].user.Remove('two_factor_authentication_enabled')
+                    }
+                }
+                Assert = {
+                    param($rows, $case)
+                    $id = "MP.SE.CF.1007.$member1"
+                    if ($case.Status -eq 'pending') {
+                        Assert-InventoryRow $rows $id Skipped 'member1@example.test has a pending invitation'
+                    } elseif ($case.Parameters.DashboardSsoEnforced) {
+                        Assert-InventoryRow $rows $id Skipped "member1@example.test is covered by the operator's enforced dashboard SSO assertion"
+                    } elseif ($case.Status -eq 'accepted') {
+                        Assert-InventoryRow $rows $id Passed 'member1@example.test reports two_factor_authentication_enabled = **True**'
+                    } else {
+                        $status = if ($case.Status -eq 'omitted') { 'missing' } else { $case.Status }
+                        Assert-InventoryRow $rows $id Investigate "member1@example.test has an unconfirmed membership status ($status)"
+                    }
+                    $neighbor = if ($case.Parameters.DashboardSsoEnforced) { 'Skipped' } else { 'Failed' }
+                    Assert-InventoryRow $rows "MP.SE.CF.1007.$member2" $neighbor 'member2@example.test'
+                }
+            })
+        }
+    }
+    return $cases
+}
