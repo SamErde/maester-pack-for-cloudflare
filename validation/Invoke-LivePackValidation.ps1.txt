@@ -42,6 +42,7 @@ try {
             $id = [string]$_.Id
             $stage = if ($id -in 'MP.SE.CF.1009', 'MP.SE.CF.1010') { 'bucket discovery' } else { 'bucket domain read' }
             $reason = [string]$_.ReasonDetail
+            $jurisdiction = if ($reason -match 'R2 bucket discovery failed in (default|eu|us|fedramp|fedramp-high) jurisdiction\.') { " [$($Matches[1])]" } else { '' }
             $category = if ($reason -match '\bHTTP ([0-9]{3})\b') { "HTTP $($Matches[1])" }
             elseif ($reason -match 'valid R2 bucket total') { 'invalid bucket total' }
             elseif ($reason -match 'R2 bucket list') { 'invalid bucket list' }
@@ -54,7 +55,7 @@ try {
             else { 'unclassified error' }
             $apiCode = if ($reason -match 'Cloudflare error code: ([0-9]{1,8})\b') { "; API code $($Matches[1])" } else { '' }
             $null = $id -match '^MP\.SE\.CF\.(1009|1010)(?:\.|$)'
-            "$($Matches[1]): $stage; $category$apiCode"
+            "$($Matches[1]): $stage$jurisdiction; $category$apiCode"
         } | Sort-Object -Unique)
         throw 'One or more check families returned an error.'
     }

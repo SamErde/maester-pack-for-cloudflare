@@ -24,7 +24,11 @@ function Get-CfBuckets {
         for ($page = 1; $page -le 1000; $page++) {
             $path = "accounts/$($connection.AccountId)/r2/buckets?per_page=1000"
             if ($cursor) { $path += '&cursor=' + [uri]::EscapeDataString($cursor) }
-            $response = Invoke-CloudflareAPIRequest -Path $path -Jurisdiction $jurisdiction -IncludeEnvelope
+            try {
+                $response = Invoke-CloudflareAPIRequest -Path $path -Jurisdiction $jurisdiction -IncludeEnvelope
+            } catch {
+                throw "R2 bucket discovery failed in $jurisdiction jurisdiction. $($_.Exception.Message)"
+            }
             if ($response.result.buckets -isnot [array]) { throw "Cloudflare did not return an R2 bucket list for $jurisdiction." }
             $rawTotal = $response.result_info.total_count
             if ($null -eq $rawTotal -or $rawTotal -isnot [ValueType]) { throw "Cloudflare did not return a valid R2 bucket total for $jurisdiction." }
