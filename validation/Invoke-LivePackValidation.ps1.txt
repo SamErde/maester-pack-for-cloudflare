@@ -11,6 +11,7 @@ if ([string]::IsNullOrWhiteSpace($env:MAESTER_SE_CF_API_APITOKEN)) {
 
 $phase = 'connect'
 $errorIds = @()
+$r2Diagnostics = @()
 try {
     Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $env:CLOUDFLARE_ACCOUNT_ID } 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null
     $phase = 'run-checks'
@@ -34,6 +35,27 @@ try {
         if ([string]$_.Id -match '^(MP\.SE\.CF\.\d{4})(?:\.|$)') { $Matches[1] }
     } | Sort-Object -Unique)
     if ($errorIds.Count -gt 0) {
+        # ReasonDetail can include resource IDs. Extract only fixed labels and numeric API codes.
+        $r2Diagnostics = @($rows | Where-Object {
+            $_.Result -eq 'Error' -and [string]$_.Id -match '^MP\.SE\.CF\.(1009|1010)(?:\.|$)'
+        } | ForEach-Object {
+            $id = [string]$_.Id
+            $stage = if ($id -in 'MP.SE.CF.1009', 'MP.SE.CF.1010') { 'bucket discovery' } else { 'bucket domain read' }
+            $reason = [string]$_.ReasonDetail
+            $category = if ($reason -match '\bHTTP ([0-9]{3})\b') { "HTTP $($Matches[1])" }
+            elseif ($reason -match 'valid R2 bucket total') { 'invalid bucket total' }
+            elseif ($reason -match 'R2 bucket list') { 'invalid bucket list' }
+            elseif ($reason -match 'R2 cursor|R2 pagination|fewer R2 buckets|repeated an R2 bucket|changed the reported R2 bucket total') { 'bucket pagination' }
+            elseif ($reason -match 'R2 bucket outside|R2 bucket without a name') { 'invalid bucket entry' }
+            elseif ($reason -match 'r2\.dev enabled state|R2 custom domains list|valid enabled state') { 'invalid domain response' }
+            elseif ($reason -match 'Cloudflare API GET failed') { 'API transport error' }
+            elseif ($reason -match 'unsuccessful or empty response') { 'empty API response' }
+            elseif ([string]$_.ReasonCode -eq 'Timeout') { 'timeout' }
+            else { 'unclassified error' }
+            $apiCode = if ($reason -match 'Cloudflare error code: ([0-9]{1,8})\b') { "; API code $($Matches[1])" } else { '' }
+            $null = $id -match '^MP\.SE\.CF\.(1009|1010)(?:\.|$)'
+            "$($Matches[1]): $stage; $category$apiCode"
+        } | Sort-Object -Unique)
         throw 'One or more check families returned an error.'
     }
 
@@ -42,7 +64,9 @@ try {
 The live Cloudflare API run completed without a check error. Result rows, resource identifiers, settings, and response payloads were not written to Actions logs or artifacts. Inspect the full results privately before treating the release gate as complete.
 '@
 } catch {
-    $diagnostic = if ($errorIds.Count -gt 0) { "check errors: $($errorIds -join ', ')" } else { "phase: $phase; exception: $($_.Exception.GetType().Name)" }
+    $diagnostic = if ($errorIds.Count -gt 0) {
+        "check errors: $($errorIds -join ', ')$(if ($r2Diagnostics.Count) { '; R2: ' + ($r2Diagnostics -join ' | ') })"
+    } else { "phase: $phase; exception: $($_.Exception.GetType().Name)" }
     throw "Live Cloudflare validation failed ($diagnostic). Resource details are withheld from this public workflow; reproduce and inspect the result privately."
 } finally {
     try { Disconnect-Maester 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null } catch { }

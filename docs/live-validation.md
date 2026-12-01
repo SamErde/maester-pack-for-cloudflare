@@ -25,7 +25,7 @@ No environment variable is required for the initial API preflight. GitHub inject
 
 Review the latest PR #4 diff and head SHA before approving access to the token. Add the existing **`cloudflare-live-validation`** label to PR #4. The label event starts the live workflow; its job waits for the environment reviewer. Open **Actions > Live Cloudflare pack validation > the waiting run > Review deployments**, select `cloudflare-live-validation`, and approve. To rerun on a later commit, remove and reapply the label after reviewing that commit.
 
-The workflow validates the pack, installs its local checkout with Maester 3.0.0 in the temporary runner, connects with the account ID and token, and runs all 12 checks. It fails if a check returns Error or if either account-wide check produces no row. On failure it reports only the phase or public check IDs, without resource details. Failed and Investigate security findings are assessment outcomes, not workflow failures. It does not upload a report or write result details to logs.
+The workflow validates the pack, installs its local checkout with Maester 3.0.0 in the temporary runner, connects with the account ID and token, and runs all 12 checks. It fails if a check returns Error or if either account-wide check produces no row. On failure it reports only the phase or public check IDs. For R2 errors, it may also report a fixed failure category and numeric HTTP or Cloudflare API error code; it never prints the underlying error text or resource details. Failed and Investigate security findings are assessment outcomes, not workflow failures. It does not upload a report or write result details to logs.
 
 ## 4. Inspect results privately
 
