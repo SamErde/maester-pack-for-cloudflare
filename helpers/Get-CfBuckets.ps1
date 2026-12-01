@@ -5,8 +5,9 @@ function Get-CfBuckets {
 
     .DESCRIPTION
     Each jurisdiction has independent cursor pagination. A supplied BucketName
-    limits the result after discovery. A denied FedRAMP jurisdiction is returned
-    as an unavailable marker so checks report incomplete coverage. Other failed
+    limits the result after discovery. A denied FedRAMP jurisdiction, or a
+    first-page HTTP 400 from FedRAMP High without an API code, is returned as
+    an unavailable marker so checks report incomplete coverage. Other failed
     reads stop the inventory rather than silently reporting partial coverage.
     #>
     [CmdletBinding()]
@@ -28,13 +29,18 @@ function Get-CfBuckets {
             try {
                 $response = Invoke-CloudflareAPIRequest -Path $path -Jurisdiction $jurisdiction -IncludeEnvelope
             } catch {
-                if ($page -eq 1 -and $jurisdiction -in 'fedramp', 'fedramp-high' -and
-                    $_.Exception.Message -match '\bHTTP 403\b' -and
-                    $_.Exception.Message -match '\bCloudflare error code: 10003\b') {
+                $message = $_.Exception.Message
+                $restrictedDenied = $jurisdiction -in 'fedramp', 'fedramp-high' -and
+                    $message -match '\bHTTP 403\b' -and $message -match '\bCloudflare error code: 10003\b'
+                $highRejected = $jurisdiction -eq 'fedramp-high' -and
+                    $message -match '\bHTTP 400\b' -and $message -notmatch 'Cloudflare error code:'
+                if ($page -eq 1 -and ($restrictedDenied -or $highRejected)) {
                     $buckets.Add([pscustomobject]@{
                         Name         = $null
                         Jurisdiction = $jurisdiction
                         Unavailable  = $true
+                        HttpStatus   = if ($restrictedDenied) { 403 } else { 400 }
+                        ApiCode      = if ($restrictedDenied) { '10003' } else { $null }
                         Data         = $null
                     })
                     break

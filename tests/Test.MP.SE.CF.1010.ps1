@@ -30,8 +30,9 @@ function Test-CfR2CustomDomains {
 
     $bucket = $Instance.Data
     if ($bucket.Unavailable) {
-        Add-MtTestResultDetail -Result "R2 $($bucket.Jurisdiction) jurisdiction bucket inventory was denied (HTTP 403, Cloudflare code 10003). Bucket coverage is incomplete; verify whether this jurisdiction is available to the account." -Investigate
-        return $true
+        $responseCode = "HTTP $($bucket.HttpStatus)$(if ($bucket.ApiCode) { ", Cloudflare code $($bucket.ApiCode)" })"
+        Add-MtTestResultDetail -SkippedBecause Custom -SkippedCustomReason "R2 $($bucket.Jurisdiction) jurisdiction bucket inventory could not be read ($responseCode). Bucket coverage is incomplete; verify whether this jurisdiction is available to the account."
+        return
     }
     $accountId = (Get-MtConnectionState).AccountId
     $result = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/r2/buckets/$($bucket.Name)/domains/custom" -Jurisdiction $bucket.Jurisdiction
