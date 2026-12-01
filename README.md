@@ -1,6 +1,6 @@
 # Maester Pack for Cloudflare®
 
-![Maester Pack for Cloudflare® — Accounts · Zones · R2 · WAF](assets/banner.jpg)
+![Maester Pack for Cloudflare® with an orange orbital grid](assets/banner.jpg)
 
 **Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack was **unreleased and unlisted** at the December 1, 2026 review. Check [GitHub releases](https://github.com/SamErde/maester-pack-for-cloudflare/releases) for subsequent versions. The checks passed synthetic and protected live validation on Maester 3.0.0. [Live evidence and limits](docs/live-validation.md) · [First release procedure](docs/release.md)
 
