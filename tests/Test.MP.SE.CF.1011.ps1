@@ -20,16 +20,12 @@ function Test-CfAccountManagedWaf {
         return
     }
     $customRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
-    $assessment = Get-CfManagedWafAssessment -Ruleset $ruleset -CustomRuleset $customRuleset
-    $detail = "Account $accountId managed WAF: enabled Cloudflare Managed Ruleset execute rules=$($assessment.ExecuteCount), managed-phase skip rules=$($assessment.SkipCount), custom-phase managed WAF skips=$($assessment.CustomSkipCount), custom ruleset references=$($assessment.CustomExecuteCount), conditional execute rules=$($assessment.ConditionalCount), execute rules with overrides=$($assessment.OverrideCount)."
-    if ($assessment.ExecuteCount -eq 0) {
-        Add-MtTestResultDetail -Result "$detail No account-level Cloudflare Managed Ruleset is deployed; zone-level deployments are assessed separately." -SkippedBecause NotApplicable
+    $assessment = Get-CfManagedWafAssessment -Ruleset $ruleset -CustomRuleset $customRuleset -TargetId 'efb7b8c949ac4650a09736fc376e9aee' -Account
+    if ($assessment.EnabledCount -eq 0 -and $assessment.UnknownCount -eq 0) {
+        Add-MtTestResultDetail -Result "Account $accountId has no enabled account-level Cloudflare Managed Ruleset deployment. Zone-level deployments are assessed separately." -SkippedBecause NotApplicable
         return
     }
-    if (-not $assessment.FullyCovered) {
-        Add-MtTestResultDetail -Result "$detail Review which zones and requests are covered, the skips, and rule overrides." -Investigate
-        return $true
-    }
-    Add-MtTestResultDetail -Result "$detail The account-level entry point has an unconditional execute rule with no visible skips or overrides. Zone-level coverage is assessed separately."
+    $detail = $assessment.Reasons -join '. '
+    Add-MtTestResultDetail -Result "Account $accountId has $($assessment.EnabledCount) enabled Cloudflare Managed Ruleset execute rule(s). Coverage requires review: $detail." -Investigate
     $true
 }

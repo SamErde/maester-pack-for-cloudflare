@@ -31,18 +31,23 @@ function Test-CfMemberMfa {
 
     $member = $Instance.Data
     $name = if ($member.user.email) { [string]$member.user.email } else { [string]$member.id }
-    if ($member.status -ne 'accepted') {
-        Add-MtTestResultDetail -Result "Member $name has invitation status **$($member.status)**; MFA cannot be assessed until acceptance." -SkippedBecause NotApplicable
+    if ($member.status -is [string] -and $member.status -ceq 'pending') {
+        Add-MtTestResultDetail -Result "Member $name has a pending invitation. MFA can be assessed after acceptance." -SkippedBecause NotApplicable
         return
     }
     if ($DashboardSsoEnforced) {
         Add-MtTestResultDetail -Result "Member $name is covered by the operator's enforced dashboard SSO assertion. Verify MFA at the identity provider." -SkippedBecause NotApplicable
         return
     }
-    if ($null -eq $member.user.two_factor_authentication_enabled) {
-        throw "Cloudflare did not return a two-factor status for member $name."
+    if ($member.status -isnot [string] -or $member.status -cne 'accepted') {
+        $status = if ([string]::IsNullOrWhiteSpace($member.status)) { 'missing' } else { [string]$member.status }
+        Add-MtTestResultDetail -Result "Member $name has an unconfirmed membership status ($status). Verify acceptance before assessing local MFA." -Investigate
+        return $true
     }
-    $enabled = [bool]$member.user.two_factor_authentication_enabled
+    $enabled = $member.user.two_factor_authentication_enabled
+    if ($enabled -isnot [bool]) {
+        throw "Cloudflare did not return a Boolean two_factor_authentication_enabled value for member $name."
+    }
     Add-MtTestResultDetail -Result "Member $name reports two_factor_authentication_enabled = **$enabled**. This API field does not assess API token authentication."
     $enabled
 }

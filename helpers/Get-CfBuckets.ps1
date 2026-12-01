@@ -35,12 +35,17 @@ function Get-CfBuckets {
                 $highRejected = $jurisdiction -eq 'fedramp-high' -and
                     $message -match '\bHTTP 400\b' -and $message -notmatch 'Cloudflare error code:'
                 if ($page -eq 1 -and ($restrictedDenied -or $highRejected)) {
+                    $httpStatus = if ($restrictedDenied) { 403 } else { 400 }
+                    $apiCode = if ($restrictedDenied) { '10003' }
+                    $responseCode = "HTTP $httpStatus"
+                    if ($apiCode) { $responseCode += ", Cloudflare code $apiCode" }
                     $buckets.Add([pscustomobject]@{
                         Name         = $null
                         Jurisdiction = $jurisdiction
                         Unavailable  = $true
-                        HttpStatus   = if ($restrictedDenied) { 403 } else { 400 }
-                        ApiCode      = if ($restrictedDenied) { '10003' } else { $null }
+                        HttpStatus   = $httpStatus
+                        ApiCode      = $apiCode
+                        Reason       = "R2 $jurisdiction jurisdiction bucket inventory could not be read ($responseCode). Bucket coverage is incomplete; verify whether this jurisdiction is available to the account."
                         Data         = $null
                     })
                     break
@@ -48,10 +53,8 @@ function Get-CfBuckets {
                 throw "R2 bucket discovery failed in $jurisdiction jurisdiction. $($_.Exception.Message)"
             }
             if ($response.result.buckets -isnot [array]) { throw "Cloudflare did not return an R2 bucket list for $jurisdiction." }
-            $rawTotal = $response.result_info.total_count
-            if ($null -eq $rawTotal -or $rawTotal -isnot [ValueType]) { throw "Cloudflare did not return a valid R2 bucket total for $jurisdiction." }
-            $pageTotal = [double]$rawTotal
-            if ([double]::IsNaN($pageTotal) -or [double]::IsInfinity($pageTotal) -or $pageTotal -lt 0 -or [math]::Floor($pageTotal) -ne $pageTotal) {
+            $pageTotal = $response.result_info.total_count
+            if (-not (Test-CfInventoryCount $pageTotal)) {
                 throw "Cloudflare did not return a valid R2 bucket total for $jurisdiction."
             }
             if ($null -eq $reportedTotal) { $reportedTotal = $pageTotal }

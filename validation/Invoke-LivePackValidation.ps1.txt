@@ -2,17 +2,15 @@
 # this public repository's Actions logs must not contain tenant findings.
 $ErrorActionPreference = 'Stop'
 
-if ($env:CLOUDFLARE_ACCOUNT_ID -notmatch '^[0-9a-fA-F]{32}$') {
-    throw 'The Cloudflare account ID environment secret is missing or invalid.'
-}
-if ([string]::IsNullOrWhiteSpace($env:MAESTER_SE_CF_API_APITOKEN)) {
-    throw 'The Cloudflare API token environment secret is missing.'
-}
-
-$phase = 'connect'
+$phase = 'inputs'
 $errorIds = @()
 $r2Diagnostics = @()
 try {
+    if ($env:CLOUDFLARE_ACCOUNT_ID -notmatch '^[0-9a-fA-F]{32}$' -or
+        [string]::IsNullOrWhiteSpace($env:MAESTER_SE_CF_API_APITOKEN)) {
+        throw 'Invalid live validation inputs.'
+    }
+    $phase = 'connect'
     Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $env:CLOUDFLARE_ACCOUNT_ID } 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null
     $phase = 'run-checks'
     $rows = @(Invoke-MtTest -Path . 2>$null 3>$null 4>$null 5>$null 6>$null)
@@ -67,7 +65,7 @@ The live Cloudflare API run completed without a check error. Result rows, resour
 } catch {
     $diagnostic = if ($errorIds.Count -gt 0) {
         "check errors: $($errorIds -join ', ')$(if ($r2Diagnostics.Count) { '; R2: ' + ($r2Diagnostics -join ' | ') })"
-    } else { "phase: $phase; exception: $($_.Exception.GetType().Name)" }
+    } else { "phase: $phase" }
     throw "Live Cloudflare validation failed ($diagnostic). Resource details are withheld from this public workflow; reproduce and inspect the result privately."
 } finally {
     try { Disconnect-Maester 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null } catch { }

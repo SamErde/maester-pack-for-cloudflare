@@ -23,13 +23,8 @@ function Get-CfZones {
         $pageZones = @($response.result)
         $pageSize = if ($null -ne $response.result_info.per_page) { [int]$response.result_info.per_page } else { 50 }
         if ($pageSize -lt 1) { throw "Cloudflare returned an invalid zone page size for page $page." }
-        if ($response.result_info -and $response.result_info.PSObject.Properties['count']) {
-            $reportedCount = [double]$response.result_info.count
-            if ($response.result_info.count -isnot [ValueType] -or [double]::IsNaN($reportedCount) -or
-                [double]::IsInfinity($reportedCount) -or [math]::Floor($reportedCount) -ne $reportedCount -or
-                $reportedCount -ne $pageZones.Count) {
-                throw "Cloudflare zone page $page does not match its reported count."
-            }
+        if (-not (Test-CfPageCount $response.result_info $pageZones.Count)) {
+            throw "Cloudflare zone page $page does not match its reported count."
         }
         if ($null -ne $response.result_info.page -and [int]$response.result_info.page -ne $page) {
             throw "Cloudflare returned the wrong zone page for page $page."

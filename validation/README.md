@@ -7,6 +7,15 @@ Import-Module Maester -RequiredVersion 3.0.0
 & ([scriptblock]::Create((Get-Content validation/Invoke-SyntheticPackTests.ps1.txt -Raw)))
 ```
 
-The runner replaces `Invoke-RestMethod` with a process-local synthetic responder and removes it in `finally`. It never sends Cloudflare requests. It validates `Test-MtPack`, then calls `Invoke-MtTest` for 53 scenarios covering account, zone, member, token, R2, and WAF outcomes; pagination boundaries and incomplete inventories; malformed API data; denied permissions and sanitized transport diagnostics; internal, paused, and inactive zone applicability; SSO; and resource filters. Every scenario checks its exact row count and expected error IDs. The baseline asserts outcomes for all twelve checks, cache reuse, and the documented environment-variable token route.
+The runner uses synthetic Cloudflare responses and stable Maester 3.0.0. It requires `Test-MtPack` to report a valid pack with zero errors and warnings. The 139 named scenarios include the original 53 and 86 additional cases. Native-check cases exercise `Invoke-MtTest` and verify the expected row count and error IDs. Focused boundary cases exercise the cache directly and run the public preflight failure path with synthetic commands in an isolated PowerShell process.
 
-The `Validate Cloudflare pack` workflow runs this suite on pull requests and pushes to main with stable Maester 3.0.0. PR #4 also completed a protected live preflight and private inspection. See [live validation](../docs/live-validation.md) for the evidence, coverage limits and procedure for future behavior changes.
+The added cases cover Boolean and numeric API fields, incomplete inventories, secondary signing modes, optional membership status, mixed Free and paid zones, rule ordering and exception targets, and the public diagnostic contract. Each successful scenario writes one completion line. The fixture runner removes its mock and clears the synthetic connection in `finally`.
+
+To reproduce a single case in the same fresh session, pass its catalog name to the runner. For example:
+
+```powershell
+$runner = [scriptblock]::Create((Get-Content validation/Invoke-SyntheticPackTests.ps1.txt -Raw))
+& $runner -ScenarioName 'S3-cache-null', 'F5-mixed-visible-targets'
+```
+
+Use `-ContinueOnFailure` to exercise every selected case during a regression comparison. The runner reports the failing names and throws after completion. The ordinary CI workflow uses the full suite on pull requests and pushes to main. See [live validation](../docs/live-validation.md) for the protected preflight and private inventory review.

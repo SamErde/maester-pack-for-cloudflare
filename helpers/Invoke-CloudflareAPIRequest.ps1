@@ -47,7 +47,8 @@ function Invoke-CloudflareAPIRequest {
         throw 'The Cloudflare API path is not an approved read endpoint.'
     }
 
-    if ($AllowNotFound -and $pathOnly -notmatch '/rulesets/phases/http_request_firewall_(?:managed|custom)/entrypoint$') {
+    $isPhase = $pathOnly -match '/rulesets/phases/http_request_firewall_(?:managed|custom)/entrypoint$'
+    if ($AllowNotFound -and -not $isPhase) {
         throw 'AllowNotFound is only supported for a WAF phase entry point.'
     }
     $cacheKey = "$Jurisdiction|$Path"
@@ -65,8 +66,10 @@ function Invoke-CloudflareAPIRequest {
             if ($failure.Exception.Response -and $failure.Exception.Response.StatusCode) {
                 $status = [int]$failure.Exception.Response.StatusCode
             }
-            if ($status -eq 404 -and $AllowNotFound) {
-                $response = [pscustomobject]@{ success = $true; result = $null }
+            if ($status -eq 404 -and $isPhase) {
+                # A cached null is reserved for an actual HTTP 404 from a phase endpoint.
+                $connection.ResponseCache[$cacheKey] = $null
+                $response = $null
             } else {
                 $apiCode = $null
                 if ($failure.ErrorDetails.Message) {
@@ -87,12 +90,22 @@ function Invoke-CloudflareAPIRequest {
                 throw [System.Exception]::new($detail, $failure.Exception)
             }
         }
-        if ($response.success -ne $true -or ($null -eq $response.result -and -not $AllowNotFound)) {
-            throw "Cloudflare API returned an unsuccessful or empty response for $pathOnly."
+        if (-not $connection.ResponseCache.ContainsKey($cacheKey)) {
+            if ($response.success -isnot [bool] -or -not $response.success -or $null -eq $response.result) {
+                throw "Cloudflare API returned an unsuccessful or empty response for $pathOnly."
+            }
+            if ($isPhase -and $response.result.rules -isnot [array]) {
+                throw "Cloudflare did not return a WAF phase rules array for $pathOnly."
+            }
+            $connection.ResponseCache[$cacheKey] = $response
         }
-        $connection.ResponseCache[$cacheKey] = $response
     }
 
+    if ($null -eq $response) {
+        if (-not $AllowNotFound) { throw "Cloudflare API GET returned HTTP 404 for $pathOnly." }
+        if ($IncludeEnvelope) { return [pscustomobject]@{ success = $true; result = $null } }
+        return
+    }
     if ($IncludeEnvelope) { return $response }
     $response.result
 }

@@ -2,7 +2,7 @@
 
 ![Maester Pack for Cloudflare® with an orange orbital grid](assets/banner.jpg)
 
-**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack was **unreleased and unlisted** at the December 1, 2026 review. Check [GitHub releases](https://github.com/SamErde/maester-pack-for-cloudflare/releases) for subsequent versions. The checks passed synthetic and protected live validation on Maester 3.0.0. [Live evidence and limits](docs/live-validation.md) · [First release procedure](docs/release.md)
+**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack was **unreleased and unlisted** at the December 1, 2026 review. Check [GitHub releases](https://github.com/SamErde/maester-pack-for-cloudflare/releases) for subsequent versions. PR #4 completed protected live validation on Maester 3.0.0. The release checklist tracks validation for later revisions. [Live evidence and limits](docs/live-validation.md) · [First release procedure](docs/release.md)
 
 ## Run your first assessment
 
@@ -46,7 +46,7 @@ The IDs below share the prefix `MP.SE.CF.`. Each link opens the check's interpre
 | Scope | Checks |
 | --- | --- |
 | Public zone settings | [1001 Always Use HTTPS](tests/Test.MP.SE.CF.1001.md), [1002 origin TLS Full or stronger](tests/Test.MP.SE.CF.1002.md), [1003 minimum visitor TLS 1.2](tests/Test.MP.SE.CF.1003.md), [1004 TLS 1.3 enabled](tests/Test.MP.SE.CF.1004.md) |
-| Full DNS zones | [1005 DNSSEC active](tests/Test.MP.SE.CF.1005.md) |
+| Full and secondary DNS zones | [1005 DNSSEC active](tests/Test.MP.SE.CF.1005.md) |
 | Account and members | [1006 account 2FA enforcement](tests/Test.MP.SE.CF.1006.md), [1007 accepted members' 2FA](tests/Test.MP.SE.CF.1007.md) |
 | Account-owned tokens | [1008 expiry, lifetime and inactivity](tests/Test.MP.SE.CF.1008.md) |
 | R2 buckets | [1009 public r2.dev URL](tests/Test.MP.SE.CF.1009.md), [1010 enabled custom domains](tests/Test.MP.SE.CF.1010.md) |
@@ -56,7 +56,7 @@ The IDs below share the prefix `MP.SE.CF.`. Each link opens the check's interpre
 
 **Passed** means the observed setting met the check. **Failed** means it missed the configured threshold or required setting. **Investigate** calls for operator judgment, such as whether a bucket should be public or a WAF exception is intentional. **Skipped** includes inapplicable checks and unavailable inventory. Read the reason. **Error** means the check could not assess its target. Check the token scope, response or transport before rerunning.
 
-Compare the rows with your expected inventory. A token can see a subset of the account, including only account tokens its caller created. In unfiltered R2 runs, certain first-page denials or rejections for FedRAMP jurisdictions produce a skip with **unknown bucket coverage**. Worker routes are outside the R2 checks. The WAF checks assess the paid Cloudflare Managed Ruleset. Cloudflare deploys a separate Free Managed Ruleset by default on Free zones; this pack does not evaluate it. [Discovery and coverage](docs/discovery-permissions.md) · [Cloudflare WAF availability](https://developers.cloudflare.com/waf/managed-rules/)
+Compare the rows with your expected inventory. A token can see a subset of the account, including only account tokens its caller created. In unfiltered R2 runs, certain first-page denials or rejections for FedRAMP jurisdictions produce a skip with **unknown bucket coverage**. Worker routes are outside the R2 checks. Check 1012 selects the Free Managed Ruleset for Free zones and the broader Cloudflare Managed Ruleset for paid zones. An active Free zone can return Investigate when the API does not expose the automatically deployed ruleset. A paused public zone fails because traffic bypasses the WAF. [Discovery and coverage](docs/discovery-permissions.md) · [Cloudflare WAF availability](https://developers.cloudflare.com/waf/managed-rules/)
 
 ### Adjust policy
 

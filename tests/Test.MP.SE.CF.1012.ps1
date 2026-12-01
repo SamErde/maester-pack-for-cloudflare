@@ -2,18 +2,18 @@ function Get-CfZoneManagedWafInstance {
     [CmdletBinding()]
     param()
     foreach ($zone in (Get-CfZones)) {
-        [pscustomobject]@{ Id = $zone.id; Title = "Zone $($zone.name) Cloudflare Managed Ruleset coverage"; Data = $zone }
+        [pscustomobject]@{ Id = $zone.id; Title = "Zone $($zone.name) managed WAF coverage"; Data = $zone }
     }
 }
 
 function Test-CfZoneManagedWaf {
     <#
     .SYNOPSIS
-    Assesses Cloudflare Managed Ruleset coverage for each discovered zone.
+    Assesses deployment of the Free or paid Cloudflare managed ruleset for each discovered zone.
     #>
     [MaesterTest(
         Id = 'MP.SE.CF.1012',
-        Title = 'Zones should have Cloudflare Managed Ruleset coverage',
+        Title = 'Public zones should have managed WAF coverage for their Cloudflare plan',
         Severity = 'High',
         Service = 'SE.CF.Api',
         InstanceSource = 'Get-CfZoneManagedWafInstance'
@@ -24,41 +24,61 @@ function Test-CfZoneManagedWaf {
 
     $zone = $Instance.Data
     if ($zone.type -eq 'internal') {
-        Add-MtTestResultDetail -Result "Zone $($zone.name) is an internal DNS zone; public WAF managed ruleset coverage does not apply." -SkippedBecause NotApplicable
+        Add-MtTestResultDetail -Result "Zone $($zone.name) is an internal DNS zone. Public WAF coverage does not apply." -SkippedBecause NotApplicable
         return
     }
+    $plan = Get-CfZoneWafPlan -Plan $zone.plan
+    $targetName = switch ($plan) {
+        'Free' { 'Cloudflare Free Managed Ruleset' }
+        { $_ -in 'Pro', 'Business', 'Enterprise' } { 'Cloudflare Managed Ruleset' }
+        default { 'managed WAF ruleset' }
+    }
+    $detail = "Zone $($zone.name) ($plan plan), $targetName"
     if ($zone.paused -eq $true) {
-        Add-MtTestResultDetail -Result "Zone $($zone.name) is paused. Cloudflare serves DNS only, so the Cloudflare Managed Ruleset does not protect traffic for this zone."
+        Add-MtTestResultDetail -Result "$detail. The zone is paused and serves DNS only. Traffic bypasses the WAF."
         return $false
-    }
-    if ($zone.plan.legacy_id -eq 'free' -or $zone.plan.name -match '^Free\b') {
-        Add-MtTestResultDetail -Result "Zone $($zone.name) is on a Free plan. The Cloudflare Managed Ruleset is not available on this plan; assess the Free Managed Ruleset separately." -SkippedBecause NotApplicable
-        return
     }
     if ([string]::IsNullOrWhiteSpace([string]$zone.status)) {
         throw "Cloudflare did not return the status of zone $($zone.name)."
     }
     if ($zone.status -ne 'active') {
-        Add-MtTestResultDetail -Result "Zone $($zone.name) has status $($zone.status). Cloudflare application services, including WAF protection, require an active zone."
+        Add-MtTestResultDetail -Result "$detail. Zone status is $($zone.status). Cloudflare WAF requires an active zone."
         return $false
     }
+    if ($plan -in 'Unknown', 'Conflicting') {
+        Add-MtTestResultDetail -Result "Zone $($zone.name) has $plan plan evidence. Verify the zone plan to identify its applicable managed ruleset." -Investigate
+        return $true
+    }
+    $targetId = if ($plan -eq 'Free') { '77454fe2d30c4220b5701f6fdfb893ba' } else { 'efb7b8c949ac4650a09736fc376e9aee' }
     $zoneRuleset = Invoke-CloudflareAPIRequest -Path "zones/$($zone.id)/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
     $zoneCustomRuleset = Invoke-CloudflareAPIRequest -Path "zones/$($zone.id)/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     $accountId = (Get-MtConnectionState).AccountId
     $accountCustomRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint" -AllowNotFound
     $accountRuleset = Invoke-CloudflareAPIRequest -Path "accounts/$accountId/rulesets/phases/http_request_firewall_managed/entrypoint" -AllowNotFound
-    $zoneAssessment = Get-CfManagedWafAssessment -Ruleset $zoneRuleset -CustomRuleset $zoneCustomRuleset
-    $accountAssessment = Get-CfManagedWafAssessment -Ruleset $accountRuleset -CustomRuleset $accountCustomRuleset
-    if ($zoneAssessment.FullyCovered -and $accountAssessment.SkipCount -eq 0 -and $accountAssessment.CustomSkipCount -eq 0 -and $accountAssessment.CustomExecuteCount -eq 0 -and $accountAssessment.ConditionalCount -eq 0 -and $accountAssessment.OverrideCount -eq 0) {
-        Add-MtTestResultDetail -Result "Zone $($zone.name): zone-level Cloudflare Managed Ruleset has $($zoneAssessment.ExecuteCount) unconditional enabled execute rule(s), no visible skip rules, and no visible overrides."
+    $local = Get-CfManagedWafAssessment -Ruleset $zoneRuleset -CustomRuleset $zoneCustomRuleset -TargetId $targetId
+    $account = Get-CfManagedWafAssessment -Ruleset $accountRuleset -CustomRuleset $accountCustomRuleset -TargetId $targetId -Account
+    if ($local.CleanExecute -and $account.CrossScope.Count -eq 0) {
+        Add-MtTestResultDetail -Result "$detail. The zone has an unconditional enabled execute with no applicable visible exception or override."
         return $true
     }
-
-    $detail = "Zone $($zone.name): zone execute=$($zoneAssessment.ExecuteCount), zone managed skips=$($zoneAssessment.SkipCount), zone custom skips=$($zoneAssessment.CustomSkipCount), zone custom references=$($zoneAssessment.CustomExecuteCount), zone conditional=$($zoneAssessment.ConditionalCount), zone overrides=$($zoneAssessment.OverrideCount); account execute=$($accountAssessment.ExecuteCount), account managed skips=$($accountAssessment.SkipCount), account custom skips=$($accountAssessment.CustomSkipCount), account custom references=$($accountAssessment.CustomExecuteCount), account conditional=$($accountAssessment.ConditionalCount), account overrides=$($accountAssessment.OverrideCount)."
-    if ($zoneAssessment.ExecuteCount -eq 0 -and $accountAssessment.ExecuteCount -eq 0) {
-        Add-MtTestResultDetail -Result "$detail No enabled Cloudflare Managed Ruleset execute rule was found at either level."
-        return $false
+    if ($local.EnabledCount -gt 0 -or $local.UnknownCount -gt 0) {
+        $reasons = @($local.Reasons)
+        foreach ($reason in $account.CrossScope) { $reasons += "account-level $reason" }
+        Add-MtTestResultDetail -Result "$detail. Review effective coverage: $($reasons -join '. ')." -Investigate
+        return $true
     }
-    Add-MtTestResultDetail -Result "$detail Account expressions may select other zones, while skips and overrides may limit protection. Review effective coverage for this zone." -Investigate
-    $true
+    if ($plan -eq 'Free') {
+        if ($local.DisabledCount -gt 0) {
+            Add-MtTestResultDetail -Result "$detail. The visible target execute is disabled and there is no enabled deployment."
+            return $false
+        }
+        Add-MtTestResultDetail -Result "$detail. The automatic Free deployment is not observable in the zone entry point. Verify its deployment in Cloudflare." -Investigate
+        return $true
+    }
+    if ($plan -eq 'Enterprise' -and ($account.EnabledCount -gt 0 -or $account.UnknownCount -gt 0)) {
+        Add-MtTestResultDetail -Result "$detail. Only the account has a potential deployment. Verify its Enterprise selector and effective coverage: $($account.Reasons -join '. ')." -Investigate
+        return $true
+    }
+    Add-MtTestResultDetail -Result "$detail. No applicable enabled deployment was found for this zone."
+    $false
 }

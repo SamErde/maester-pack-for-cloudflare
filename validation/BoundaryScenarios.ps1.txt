@@ -1,0 +1,124 @@
+# Focused boundary tests run from the same synthetic suite as the native checks.
+function Test-PhaseResponseCache {
+    param([string] $ResponseKind)
+
+    $state = @{ AccountId = $accountId; ApiToken = 'synthetic'; ResponseCache = @{} }
+    $transport = @{ Calls = 0 }
+    function Get-MtConnectionState { $state }
+    function Invoke-RestMethod {
+        $transport.Calls++
+        switch ($ResponseKind) {
+            'not-found' {
+                $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)
+                throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('fixture not found', $response)
+            }
+            'null' { return [pscustomobject]@{ success = $true; result = $null } }
+            'string-success' { return [pscustomobject]@{ success = 'true'; result = @{ rules = @() } } }
+            'empty-rules' { return [pscustomobject]@{ success = $true; result = @{ rules = @() } } }
+        }
+    }
+    . (Join-Path $packPath 'helpers/Invoke-CloudflareAPIRequest.ps1')
+    $path = "accounts/$accountId/rulesets/phases/http_request_firewall_managed/entrypoint"
+    if ($ResponseKind -eq 'not-found') {
+        if ($null -ne (Invoke-CloudflareAPIRequest -Path $path -AllowNotFound)) { throw 'Expected absent phase.' }
+        $envelope = Invoke-CloudflareAPIRequest -Path $path -AllowNotFound -IncludeEnvelope
+        if ($envelope.success -ne $true -or $null -ne $envelope.result) { throw 'Expected absent phase envelope.' }
+        $message = try { Invoke-CloudflareAPIRequest -Path $path | Out-Null; '' } catch { $_.Exception.Message }
+        if ($message -notmatch 'HTTP 404' -or $transport.Calls -ne 1) { throw 'Cached 404 lost its strict-call status or triggered another read.' }
+    } elseif ($ResponseKind -eq 'empty-rules') {
+        $first = Invoke-CloudflareAPIRequest -Path $path
+        $next = Invoke-CloudflareAPIRequest -Path $path -AllowNotFound -IncludeEnvelope
+        if ($first.rules -isnot [array] -or $next.result.rules.Count -ne 0 -or $transport.Calls -ne 1) {
+            throw 'A valid empty phase did not round-trip through the cache.'
+        }
+    } else {
+        foreach ($read in 1, 2) {
+            $message = try { Invoke-CloudflareAPIRequest -Path $path -AllowNotFound | Out-Null; '' } catch { $_.Exception.Message }
+            if ($message -notmatch 'unsuccessful or empty response' -or $transport.Calls -ne $read -or $state.ResponseCache.Count) {
+                throw "Malformed $ResponseKind was accepted or cached on read $read."
+            }
+        }
+    }
+    $callsBefore = $transport.Calls
+    $message = try { Invoke-CloudflareAPIRequest -Path "accounts/$accountId" -AllowNotFound | Out-Null; '' } catch { $_.Exception.Message }
+    if ($message -notmatch 'only supported for a WAF phase' -or $transport.Calls -ne $callsBefore) {
+        throw 'The phase-only 404 allowance reached an unrelated endpoint.'
+    }
+}
+
+function Test-PublicPreflightFailure {
+    param([string] $FailurePhase)
+
+    $runner = Join-Path $packPath 'validation/Invoke-LivePackValidation.ps1.txt'
+    # The process runs only these synthetic commands. Inspect cleanup before it exits.
+    $output = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -Command {
+        param($runner, $failure)
+        $ErrorActionPreference = 'Stop'
+        $script:disconnected = $false
+        $env:CLOUDFLARE_ACCOUNT_ID = if ($failure -eq 'inputs') { 'private-sentinel' } else { 'a' * 32 }
+        $env:MAESTER_SE_CF_API_APITOKEN = 'private-sentinel-token'
+        function Connect-Maester {
+            if ($failure -eq 'connect') { throw [System.InvalidOperationException]::new('private-sentinel') }
+        }
+        function Invoke-MtTest {
+            [pscustomobject]@{ Id = 'MP.SE.CF.1006'; Result = 'Passed' }
+            [pscustomobject]@{ Id = 'MP.SE.CF.1011'; Result = 'Skipped' }
+            [pscustomobject]@{
+                Id = 'MP.SE.CF.1009'
+                Result = 'Error'
+                ReasonDetail = 'R2 bucket discovery failed in fedramp jurisdiction. HTTP 403. Cloudflare error code: 10003 private-sentinel'
+            }
+            [pscustomobject]@{ Id = 'MP.SE.CF.1010.private-sentinel'; Result = 'Error'; ReasonDetail = 'private-sentinel' }
+        }
+        function Disconnect-Maester {
+            $script:disconnected = $true
+            throw [System.InvalidOperationException]::new('private-sentinel-disconnect')
+        }
+
+        $emitted = [System.Collections.Generic.List[string]]::new()
+        $message = try {
+            & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $runner))) *>&1 | ForEach-Object { $emitted.Add([string]$_) }
+            ''
+        } catch { $_.Exception.Message }
+        $expected = if ($failure -eq 'rows') {
+            'check errors: MP.SE.CF.1009, MP.SE.CF.1010; R2: 1009: bucket discovery [fedramp]; HTTP 403; API code 10003 | 1010: bucket domain read; unclassified error'
+        } else { "phase: $failure" }
+        $expected = "Live Cloudflare validation failed ($expected). Resource details are withheld from this public workflow; reproduce and inspect the result privately."
+        if ($message -cne $expected -or $emitted.Count -or -not $script:disconnected -or
+            (Test-Path Env:CLOUDFLARE_ACCOUNT_ID) -or (Test-Path Env:MAESTER_SE_CF_API_APITOKEN)) {
+            throw 'Public failure output or cleanup differed from its contract.'
+        }
+        'Verified failure contract'
+    } -args $runner,$FailurePhase
+    if ($LASTEXITCODE -ne 0 -or @($output).Count -ne 1 -or $output -cne 'Verified failure contract') {
+        throw "The $FailurePhase public preflight assertion failed."
+    }
+}
+
+function Get-BoundaryScenarios {
+    [ordered]@{
+        'S3-cache-not-found' = @{ Run = { Test-PhaseResponseCache 'not-found' } }
+        'S3-cache-null' = @{ Run = { Test-PhaseResponseCache 'null' } }
+        'S3-cache-string-success' = @{ Run = { Test-PhaseResponseCache 'string-success' } }
+        'S3-cache-empty-rules' = @{ Run = { Test-PhaseResponseCache 'empty-rules' } }
+        'S3-malformed-custom-phase' = @{
+            Rows = 2
+            Errors = @('MP.SE.CF.1012')
+            Ids = @('MP.SE.CF.1012')
+            Arrange = {
+                param($envelope, $path)
+                if ($path -eq "zones/$zone1/rulesets/phases/http_request_firewall_custom/entrypoint") { $envelope.result = @{} }
+            }
+            Assert = {
+                param($rows)
+                Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Error
+                if (($rows | Where-Object Id -eq "MP.SE.CF.1012.$zone1").ReasonDetail -notmatch 'WAF phase rules array') {
+                    throw 'Malformed custom configuration did not report the phase response error.'
+                }
+            }
+        }
+        'S5-input-failure' = @{ Run = { Test-PublicPreflightFailure 'inputs' } }
+        'S5-connect-failure' = @{ Run = { Test-PublicPreflightFailure 'connect' } }
+        'S5-row-failure' = @{ Run = { Test-PublicPreflightFailure 'rows' } }
+    }
+}

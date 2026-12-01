@@ -23,10 +23,10 @@ function Test-CfAccountTwoFactorEnforcement {
     }
 
     $account = Invoke-CloudflareAPIRequest -Path "accounts/$accountId"
-    if ($account.id -ine $accountId -or $null -eq $account.settings.enforce_twofactor) {
-        throw 'Cloudflare account details did not include the expected two-factor enforcement setting.'
+    if ($account.id -ine $accountId -or $account.settings.enforce_twofactor -isnot [bool]) {
+        throw "Cloudflare did not return a Boolean enforce_twofactor setting for account $accountId."
     }
-    $enforced = [bool]$account.settings.enforce_twofactor
+    $enforced = $account.settings.enforce_twofactor
     Add-MtTestResultDetail -Result "Account $accountId reports enforce_twofactor = **$enforced**."
     $enforced
 }
