@@ -268,7 +268,12 @@ try {
     $packPath = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
     $previousApiToken = [Environment]::GetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', 'Process')
     $validation = Test-MtPack -Path $packPath
-    if (-not $validation.IsValid) { throw 'Pack validation failed.' }
+    $packErrors = @($validation.Errors)
+    $packWarnings = @($validation.Warnings)
+    if (-not $validation.IsValid -or $packErrors.Count -gt 0 -or $packWarnings.Count -gt 0) {
+        $summary = "Pack validation failed (IsValid=$($validation.IsValid), errors=$($packErrors.Count), warnings=$($packWarnings.Count))."
+        throw ((@($summary) + $packErrors + $packWarnings) -join [Environment]::NewLine)
+    }
     $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
     $scenarios = @(
         'baseline', 'permissions', 'empty', 'api-error', 'http-403', 'truncated-page',
