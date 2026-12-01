@@ -30,7 +30,7 @@ function Test-CfOriginTlsMode {
     if ($value -notin 'off', 'flexible', 'full', 'strict', 'origin_pull') { throw "Unexpected origin SSL/TLS mode '$value'." }
 
     $zoneId = $Instance.Id
-    $note = if ($value -eq 'full') { 'Full encrypts the origin connection but does not validate its certificate.' } else { 'Hostname rules or Automatic SSL/TLS may change effective behavior.' }
+    $note = if ($value -eq 'full') { 'Full uses HTTPS to the origin for HTTPS visitor requests and HTTP for HTTP visitor requests. Full accepts an unverified origin certificate.' } else { 'Hostname rules or Automatic SSL/TLS may change effective behavior.' }
     Add-MtTestResultDetail -Result "Zone $zoneId has origin SSL/TLS mode **$value**; expected **full** or stronger. $note"
     $value -in 'full', 'strict', 'origin_pull'
 }

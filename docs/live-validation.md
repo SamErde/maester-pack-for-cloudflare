@@ -1,48 +1,16 @@
-# Live validation for PR #4
+# Protected live validation
 
-The repository is public. Its GitHub Actions logs are visible to other GitHub users, so the live workflow keeps result rows and Cloudflare API responses in runner memory and reports only whether the run completed without a check error. A successful workflow is an API and execution preflight; the release gate also requires private inspection of the observed values and findings.
+The protected preflight passed on implementation head `04f83aff0b0ffed245b982f4124e37769543eead` with stable Maester 3.0.0 and no Error rows. PR #4 records private inspection of real R2 rows and the account, member, zone, R2 and WAF result shapes. A targeted private WAF recheck completed after the final change. The public record does not establish complete token inventory, Free Managed Ruleset evaluation or successful bucket reads in every FedRAMP jurisdiction. [Protected run](https://github.com/SamErde/maester-pack-for-cloudflare/actions/runs/46652239497) · [Merged implementation and sanitized findings](https://github.com/SamErde/maester-pack-for-cloudflare/pull/4)
 
-## 1. Create a read-only Cloudflare token
+## What the preflight verifies
 
-In the Cloudflare dashboard, select the account and use Search > **Copy account ID**. It must be a 32-character hexadecimal value. Create a dedicated, short-lived account API token under **Manage account > Account API tokens**. Limit it to this account and its intended zones, grant only the read permissions in [discovery and permissions](discovery-permissions.md), and record the token in your password manager. Do not paste it into an issue, PR, workflow input, or repository file. An account token with `list_self` access sees only tokens it created; check token inventory visibility when you review the results.
+The workflow installs the validated checkout, connects with a read-only API token and runs all twelve checks. It requires rows for the two account-wide checks and fails on any Error row. Failed, Investigate and Skipped rows can accompany a successful preflight. A successful run alone cannot establish which resources were visible or whether they met policy.
 
-The pack needs Account Settings Read, Account API Tokens Read, the read permission for account WAF/rulesets, Workers R2 Storage Metadata Read, Zone Read, Zone Settings Read, DNS Read, and Zone WAF Read. The exact permission names shown by Cloudflare may differ. Use the endpoint links in the permissions guide to confirm the final selections.
+## Repeating validation after behavior changes
 
-## 2. Configure the GitHub environment
+1. Follow the [permission matrix](discovery-permissions.md). Scope a short-lived token to one account and the intended zones. Store the token and account ID in the protected environment as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+2. Review the [workflow](../.github/workflows/live-cloudflare-validation.yml) and the exact candidate diff before allowing secrets. The current workflow accepts only a same-repository label event for PR #6, following the protected run for PR #4. For a future implementation PR, update that gate and the environment's permitted PR merge ref through the repository's review process. Verify required reviewer protection before applying the `cloudflare-live-validation` label and approving the job for the reviewed head.
+3. Inspect the same revision privately using the [README walkthrough](../README.md#run-your-first-assessment). For a repeat on a candidate, check out its exact reviewed SHA before validating and installing. Compare account, member, account-owned token, zone, R2 and WAF rows with expected inventory. Record whether each family produced assessable rows. Check skipped jurisdictions and distinguish Free-plan applicability from positive paid-ruleset coverage.
+4. Record the tested SHA, workflow outcome, private inspection conclusion and coverage limits. Keep tokens, raw responses, resource identifiers and detailed reports out of GitHub. Public failure diagnostics are limited to phases, check IDs, fixed R2 categories, jurisdictions and numeric codes.
 
-The [repository environment](https://github.com/SamErde/maester-pack-for-cloudflare/settings/environments) **`cloudflare-live-validation`** has been created with **SamErde** as a required reviewer, administrator bypass disabled, self-review allowed, and the branch pattern **`refs/pull/4/merge`**. Confirm these settings before adding credentials. GitHub uses the PR merge ref for `pull_request` runs.
-
-Add these as **environment secrets**, not repository secrets or workflow inputs:
-
-| Secret | Value |
-| --- | --- |
-| `CLOUDFLARE_ACCOUNT_ID` | The selected 32-character Cloudflare account ID. It is stored as a secret to keep it out of this public workflow's logs. |
-| `CLOUDFLARE_API_TOKEN` | The dedicated read-only API token. |
-
-No environment variable is required for the initial API preflight. GitHub injects those secrets into the approved job as process environment variables. The workflow grants its `GITHUB_TOKEN` only `contents: read` and runs the PR's code from its exact head commit.
-
-## 3. Start and approve the run
-
-Review the latest PR #4 diff and head SHA before approving access to the token. Add the existing **`cloudflare-live-validation`** label to PR #4. The label event starts the live workflow; its job waits for the environment reviewer. Open **Actions > Live Cloudflare pack validation > the waiting run > Review deployments**, select `cloudflare-live-validation`, and approve. To rerun on a later commit, remove and reapply the label after reviewing that commit.
-
-The workflow validates the pack, installs its local checkout with Maester 3.0.0 in the temporary runner, connects with the account ID and token, and runs all 12 checks. It fails if a check returns Error or if either account-wide check produces no row. On failure it reports only the phase or public check IDs. For R2 errors, it may also report the documented jurisdiction, a fixed failure category, and numeric HTTP or Cloudflare API error code; it never prints the underlying error text or resource details. Failed and Investigate security findings are assessment outcomes, not workflow failures. It does not upload a report or write result details to logs.
-
-## 4. Inspect results privately
-
-The public workflow deliberately does not expose zone names, member emails, token names, bucket names, settings, or API response bodies. To finish the release gate, run the same PR head in a private PowerShell session using the same token from your password manager:
-
-```powershell
-Import-Module Maester -RequiredVersion 3.0.0
-Test-MtPack -Path .
-Install-MtPack . -Scope User
-$env:MAESTER_SE_CF_API_APITOKEN = Read-Host 'Cloudflare API token' -MaskInput
-try {
-    Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = '<account-id>' }
-    Invoke-MtTest -Path .
-} finally {
-    Disconnect-Maester
-    Remove-Item Env:MAESTER_SE_CF_API_APITOKEN -ErrorAction SilentlyContinue
-}
-```
-
-Inspect account, member, account-owned token, zone, R2, and WAF rows. Confirm the token can see the expected resources, investigate Error and Investigate rows, and compare Failed rows with actual Cloudflare settings. Keep the token, raw responses, and detailed report out of this repository. Record only sanitized validation conclusions in PR #4. Keep the pack unreleased until the release plan's remaining gates pass.
+Documentation and artwork changes reuse the reviewed implementation evidence. A change to API or executable behavior requires another protected run and private inspection.
