@@ -1,46 +1,76 @@
-# Maester Pack for Cloudflare
+# Maester Pack for Cloudflare®
 
-**Security Assessment for Cloudflare** is an independent, MIT-licensed [Maester Pack](https://maester.dev/docs/next/packs/) for read-only checks of a Cloudflare account. This development version is **unreleased**. It requires Maester 3.0. Synthetic tests pass with the stable 3.0.0 module; a live read-only run remains a release gate.
+![Maester Pack for Cloudflare® — Accounts · Zones · R2 · WAF](assets/banner.jpg)
 
-The pack uses its own `Invoke-CloudflareAPIRequest` helper and `SE.CF.Api` connector. A run selects one account. Zone and R2 bucket discovery cover all resources visible to the token by default. `ZoneId` and `BucketName` optionally limit the results after discovery. Results from the account, zone, R2, and WAF families run independently: a missing permission produces an error in the affected family, not a passing row.
+**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack is **unreleased and unlisted**. The checks passed synthetic and protected live validation on Maester 3.0.0. [Live evidence and limits](docs/live-validation.md) · [First release procedure](docs/release.md)
+
+## Run your first assessment
+
+Use Git and PowerShell 7.4 or later. Have your 32-character hexadecimal account ID and a short-lived API token ready. Grant read access to the account and zones you intend to assess. A user-owned token acts with its user's delegated access. An account-owned token can serve as a dedicated integration credential. Either way, check 1008 inventories **account-owned** tokens only. [Permissions by endpoint](docs/discovery-permissions.md)
+
+Start a fresh PowerShell session in a private working directory with room for two new folders. The first holds the unreleased source. The second holds the project configuration, lock file and report. Review the local pack's Medium risk rating and network destination (`api.cloudflare.com`) when Maester asks for approval.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Install-Module Maester -RequiredVersion 3.0.0 -Repository PSGallery -Scope CurrentUser
+Import-Module Maester -RequiredVersion 3.0.0
+
+git clone --branch main https://github.com/SamErde/maester-pack-for-cloudflare.git
+if ($LASTEXITCODE -ne 0) { throw 'Pack checkout failed.' }
+$packPath = (Resolve-Path ./maester-pack-for-cloudflare).Path
+$validation = Test-MtPack -Path $packPath
+if (-not $validation.IsValid -or $validation.Errors -or $validation.Warnings) {
+    throw "Pack validation failed: $($validation.Errors + $validation.Warnings -join ', ')"
+}
+
+New-Item -ItemType Directory -Path ./cloudflare-assessment | Out-Null
+Push-Location ./cloudflare-assessment
+try {
+    Install-MtPack $packPath -Scope Project
+    $settings = @{ AccountId = (Read-Host 'Cloudflare account ID').Trim() }
+    $env:MAESTER_SE_CF_API_APITOKEN = Read-Host 'Cloudflare API token' -MaskInput
+    Connect-Maester -Service SE.CF.Api -ServiceSetting $settings
+    Invoke-Maester -Path . -Pack SE.CF -SkipBuiltIn -NonInteractive
+} finally {
+    Remove-Item Env:MAESTER_SE_CF_API_APITOKEN -ErrorAction SilentlyContinue
+    try { Disconnect-Maester } finally { Pop-Location }
+}
+```
+
+Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory, reconnect and run the installed pack. To focus discovery results, add `ZoneId` or `BucketName` to `$settings` before connecting. Each filter applies to its own resource family after discovery. [Maester Packs](https://maester.dev/docs/packs/)
 
 ## Checks
 
-| IDs | Scope | Assessment |
+The IDs below share the prefix `MP.SE.CF.`. Each link opens the check's interpretation and remediation guide.
+
+| Scope | Checks |
+| --- | --- |
+| Public zone settings | [1001 Always Use HTTPS](tests/Test.MP.SE.CF.1001.md), [1002 origin TLS Full or stronger](tests/Test.MP.SE.CF.1002.md), [1003 minimum visitor TLS 1.2](tests/Test.MP.SE.CF.1003.md), [1004 TLS 1.3 enabled](tests/Test.MP.SE.CF.1004.md) |
+| Full DNS zones | [1005 DNSSEC active](tests/Test.MP.SE.CF.1005.md) |
+| Account and members | [1006 account 2FA enforcement](tests/Test.MP.SE.CF.1006.md), [1007 accepted members' 2FA](tests/Test.MP.SE.CF.1007.md) |
+| Account-owned tokens | [1008 expiry, lifetime and inactivity](tests/Test.MP.SE.CF.1008.md) |
+| R2 buckets | [1009 public r2.dev URL](tests/Test.MP.SE.CF.1009.md), [1010 enabled custom domains](tests/Test.MP.SE.CF.1010.md) |
+| Managed WAF | [1011 account deployment](tests/Test.MP.SE.CF.1011.md), [1012 zone coverage](tests/Test.MP.SE.CF.1012.md) |
+
+### Read the results
+
+**Passed** means the observed setting met the check. **Failed** means it missed the configured threshold or required setting. **Investigate** calls for operator judgment, such as whether a bucket should be public or a WAF exception is intentional. **Skipped** includes inapplicable checks and unavailable inventory. Read the reason. **Error** means the check could not assess its target. Check the token scope, response or transport before rerunning.
+
+Compare the rows with your expected inventory. A token can see a subset of the account, including only account tokens its caller created. In unfiltered R2 runs, certain first-page denials or rejections for FedRAMP jurisdictions produce a skip with **unknown bucket coverage**. Worker routes are outside the R2 checks. The WAF checks assess the paid Cloudflare Managed Ruleset. Cloudflare deploys a separate Free Managed Ruleset by default on Free zones; this pack does not evaluate it. [Discovery and coverage](docs/discovery-permissions.md) · [Cloudflare WAF availability](https://developers.cloudflare.com/waf/managed-rules/)
+
+### Adjust policy
+
+Set these keys under `GlobalSettings` in the assessment directory's `maester-config.json` before the next run. Preserve the existing pack configuration.
+
+| Setting | Default | Effect |
 | --- | --- | --- |
-| `MP.SE.CF.1001`–`1005` | Each zone | Always Use HTTPS, origin SSL/TLS Full or stronger, minimum TLS 1.2 or higher, TLS 1.3 on or zrt, DNSSEC active for full zones |
-| `MP.SE.CF.1006` | Account | Enforce two-factor authentication for account members |
-| `MP.SE.CF.1007` | Each accepted member | Cloudflare two-factor authentication enabled |
-| `MP.SE.CF.1008` | Each account-owned token | Expiry, maximum lifetime, and inactivity within configured limits |
-| `MP.SE.CF.1009`–`1010` | Each R2 bucket | Public r2.dev endpoint and enabled custom domains |
-| `MP.SE.CF.1011`–`1012` | Account and each zone | Cloudflare Managed Ruleset deployment and coverage caveats |
+| `SeCf.DashboardSsoEnforced` | `false` | Set to `true` only if all assessed members must sign in through dashboard SSO. Checks 1006 and 1007 then skip native 2FA. Verify MFA at the identity provider. |
+| `SeCf.TokenMaxLifetimeDays` | `365` | Maximum permitted time from issuance to expiry for an active account-owned token. |
+| `SeCf.TokenInactivityDays` | `90` | Maximum time since last use, or since issuance when last use is absent. |
+| `SeCf.R2MustBePrivate` | `false` | An enabled r2.dev URL or custom domain yields Investigate by default. Set to `true` to fail either check. |
 
-Each check's Markdown guide describes its findings, applicability, and remediation. Public R2 exposure is **Investigate** by default or **Fail** under `SeCf.R2MustBePrivate`. Conditional WAF rules, skips, or overrides are **Investigate** because the API configuration alone does not prove effective protection for all requests. A missing account-level WAF deployment is not a failure if zones deploy the ruleset; zone rows evaluate both levels. The Cloudflare Managed Ruleset is plan-dependent, and Free zones are not applicable to that specific ruleset.
+## Support
 
-## Connect and run
+Report pack problems to the [pack issue tracker](https://github.com/SamErde/maester-pack-for-cloudflare/issues). Include the check ID, Maester version, pack commit and a redacted symptom. Keep tokens, account identifiers, member details and reports private. Follow [issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) for the first release.
 
-Public edge checks skip internal DNS zones because those zones do not serve public HTTP traffic. Install the validated pack before connecting its service in a fresh PowerShell session.
-
-Create an API token with read permissions listed in [discovery and permissions](docs/discovery-permissions.md). Use the narrowest resource scope that still covers the account and every zone you intend to assess. Keep the token out of source files and `maester-config.json`.
-
-```powershell
-Test-MtPack -Path .
-Install-MtPack . -Scope User
-
-$env:MAESTER_SE_CF_API_APITOKEN = Read-Host 'Cloudflare API token' -MaskInput
-Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = '<32-character-account-id>' }
-Invoke-MtTest -Path .
-
-Disconnect-Maester
-Remove-Item Env:MAESTER_SE_CF_API_APITOKEN
-```
-
-For a focused run, add `ZoneId` or `BucketName` to `-ServiceSetting`. Those filters affect only the corresponding resource family. `ApiToken` can also be supplied in `-ServiceSetting` but may be retained in shell history. The connector requires an explicit account ID and does not infer one from a zone or token.
-
-Pack settings, set through Maester configuration, are `SeCf.DashboardSsoEnforced` (default `false`), `SeCf.TokenMaxLifetimeDays` (365), `SeCf.TokenInactivityDays` (90), and `SeCf.R2MustBePrivate` (default `false`). Set the SSO flag only when dashboard SSO is enforced for the assessed members; then the Cloudflare-native 2FA checks are not applicable and MFA must be verified at the identity provider.
-
-## Limits and release status
-
-The helper allows only GET calls to known account, discovered-zone, R2, and managed WAF endpoints. Successful responses are cached for the Maester connection. The token may see only a subset of zones, buckets, or account-owned tokens: Cloudflare's account token list can be limited to tokens created by the caller. The report is an assessment of the token-visible inventory, not proof of complete account coverage. R2 Worker routes and WAF request simulation are outside these checks.
-
-The pack is not tagged or submitted to the Maester Packs index. See the [live validation guide](docs/live-validation.md), [first release procedure](docs/release.md), and [issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) for the remaining gates.
+Cloudflare is a registered trademark of Cloudflare, Inc. in the United States and other jurisdictions. This community project is independent of Cloudflare, Inc. [Trademark guidelines](https://www.cloudflare.com/trademark/)

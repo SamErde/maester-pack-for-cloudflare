@@ -4,7 +4,7 @@ Set `SeCf.DashboardSsoEnforced` to `true` only when dashboard SSO is enforced fo
 
 ## Remediation
 
-Enable two-factor enforcement in the Cloudflare account's member security settings, or enforce MFA through the dashboard SSO identity provider.
+Have a Super Administrator enable account-wide 2FA enforcement for native dashboard sign-ins. For an SSO-enforced population, verify MFA at the identity provider before setting the SSO flag. [Cloudflare 2FA](https://developers.cloudflare.com/fundamentals/user-profiles/2fa/) · [Dashboard SSO](https://developers.cloudflare.com/fundamentals/manage-members/dashboard-sso/)
 
 <!--- Results --->
 %TestResult%
