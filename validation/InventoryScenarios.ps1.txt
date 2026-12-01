@@ -14,7 +14,7 @@ function Get-InventoryScenarios {
     $cases = [ordered]@{}
     $r2Ids = @('MP.SE.CF.1009', 'MP.SE.CF.1010')
     foreach ($kind in 'string', 'missing', 'number') {
-        $cases["S1-$kind"] = @{
+        $cases.Add("S1-$kind", @{
             Rows = 5
             Ids = @('MP.SE.CF.1006', 'MP.SE.CF.1007', 'MP.SE.CF.1009')
             Errors = @('MP.SE.CF.1006', 'MP.SE.CF.1007', 'MP.SE.CF.1009')
@@ -45,9 +45,9 @@ function Get-InventoryScenarios {
                 Assert-InventoryRow $rows MP.SE.CF.1009.default.first-bucket Error 'Boolean r2.dev enabled state for bucket first-bucket'
                 Assert-InventoryRow $rows MP.SE.CF.1009.default.second-bucket Passed 'r2.dev enabled = **False**'
             }
-        }
+        })
     }
-    $cases['S1-account-off-member-booleans'] = @{
+    $cases.Add('S1-account-off-member-booleans', @{
         Rows = 3; Ids = @('MP.SE.CF.1006', 'MP.SE.CF.1007')
         Arrange = { param($e, $path) if ($path -eq "accounts/$accountId") { $e.result.settings.enforce_twofactor = $false } }
         Assert = {
@@ -56,9 +56,9 @@ function Get-InventoryScenarios {
             Assert-InventoryRow $rows "MP.SE.CF.1007.$member1" Passed 'two_factor_authentication_enabled = **True**'
             Assert-InventoryRow $rows "MP.SE.CF.1007.$member2" Failed 'two_factor_authentication_enabled = **False**'
         }
-    }
+    })
     foreach ($private in $false, $true) {
-        $cases["S1-r2-private-$private"] = @{
+        $cases.Add("S1-r2-private-$private", @{
             Rows = 2; Ids = @('MP.SE.CF.1009'); Parameters = @{ R2MustBePrivate = $private }
             Assert = {
                 param($rows, $case)
@@ -66,11 +66,11 @@ function Get-InventoryScenarios {
                 Assert-InventoryRow $rows MP.SE.CF.1009.default.first-bucket $expected 'r2.dev enabled = **True**'
                 Assert-InventoryRow $rows MP.SE.CF.1009.default.second-bucket Passed 'r2.dev enabled = **False**'
             }
-        }
+        })
     }
 
     foreach ($total in $false, $true, 0, 1) {
-        $cases["S4-total-$total"] = @{
+        $cases.Add("S4-total-$total", @{
             Rows = 2
             Ids = $r2Ids
             Errors = if ($total -is [bool]) { $r2Ids } else { @() }
@@ -97,11 +97,11 @@ function Get-InventoryScenarios {
                 $expected = if ($case.Total -isnot [bool] -and $case.Total -eq 1) { 2 } else { 0 }
                 if ($domainReads.Count -ne $expected) { throw "Expected $expected bucket domain reads, got $domainReads." }
             }
-        }
+        })
     }
 
     foreach ($filter in 'all', 'first-bucket', 'absent-bucket') {
-        $cases["M1-jurisdiction-$filter"] = @{
+        $cases.Add("M1-jurisdiction-$filter", @{
             Rows = if ($filter -eq 'all') { 8 } else { 2 }
             Ids = $r2Ids
             Errors = if ($filter -eq 'absent-bucket') { $r2Ids } else { @() }
@@ -144,7 +144,7 @@ function Get-InventoryScenarios {
                 $expected = if ($filter -eq 'absent-bucket') { 0 } elseif ($filter) { 2 } else { 4 }
                 if ($domainReads.Count -ne $expected) { throw "Expected $expected bucket domain reads, got $domainReads." }
             }
-        }
+        })
     }
 
     # Exercise identical count/length pairs on both endpoints; keep their page termination independent.
@@ -157,7 +157,7 @@ function Get-InventoryScenarios {
         @{ Key = 'omitted'; Length = 1; Valid = $true }
     )) {
         $ids = @('MP.SE.CF.1005', 'MP.SE.CF.1007')
-        $cases["M2-count-$($sample.Key)"] = @{
+        $cases.Add("M2-count-$($sample.Key)", @{
             Rows = 2; Ids = $ids; Errors = if ($sample.Valid) { @() } else { $ids }
             Sample = $sample
             Arrange = {
@@ -182,7 +182,7 @@ function Get-InventoryScenarios {
                     Assert-InventoryRow $rows "MP.SE.CF.1007.$member1" Passed
                 }
             }
-        }
+        })
     }
 
     foreach ($mode in @(
@@ -196,7 +196,7 @@ function Get-InventoryScenarios {
         @{ Name = 'disabled'; Fields = @{dnssec_presigned=$false; dnssec_multi_signer=$false}; Text = 'signing mode is undetermined' },
         @{ Name = 'read-error'; Fields = @{} }
     )) {
-        $cases["F1-secondary-$($mode.Name)"] = @{
+        $cases.Add("F1-secondary-$($mode.Name)", @{
             Rows = 2; Ids = @('MP.SE.CF.1005'); Errors = if ($mode.Name -eq 'read-error') { @('MP.SE.CF.1005') } else { @() }
             Mode = $mode
             Arrange = {
@@ -220,12 +220,12 @@ function Get-InventoryScenarios {
                     }
                 }
             }
-        }
+        })
     }
 
     foreach ($status in 'accepted', 'pending', 'omitted', 'undocumented') {
         foreach ($sso in $false, $true) {
-            $cases["F2-$status-sso-$sso"] = @{
+            $cases.Add("F2-$status-sso-$sso", @{
                 Rows = 2; Ids = @('MP.SE.CF.1007'); Status = $status
                 Parameters = @{ DashboardSsoEnforced = $sso }
                 Arrange = {
@@ -252,7 +252,7 @@ function Get-InventoryScenarios {
                     $neighbor = if ($case.Parameters.DashboardSsoEnforced) { 'Skipped' } else { 'Failed' }
                     Assert-InventoryRow $rows "MP.SE.CF.1007.$member2" $neighbor 'member2@example.test'
                 }
-            }
+            })
         }
     }
     return $cases

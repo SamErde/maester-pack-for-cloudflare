@@ -554,9 +554,13 @@ try {
         Write-Output "$scenario : $($rows.Count) Maester result rows validated"
     }
     $selectedNames = if ($ScenarioName) { $ScenarioName } else { $scenarios.Keys }
-    $failures = @()
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($scenario in $selectedNames) {
         if (-not $scenarios.Contains($scenario)) { throw "Unknown synthetic scenario: $scenario" }
+        if (-not $seenNames.Add($scenario)) { throw "Duplicate synthetic scenario: $scenario" }
+    }
+    $failures = @()
+    foreach ($scenario in $selectedNames) {
         try {
             Invoke-SyntheticScenario $scenario $scenarios[$scenario]
         } catch {

@@ -94,8 +94,15 @@ function Invoke-CloudflareAPIRequest {
             if ($response.success -isnot [bool] -or -not $response.success -or $null -eq $response.result) {
                 throw "Cloudflare API returned an unsuccessful or empty response for $pathOnly."
             }
-            if ($isPhase -and $response.result.rules -isnot [array]) {
-                throw "Cloudflare did not return a WAF phase rules array for $pathOnly."
+            if ($isPhase) {
+                if ($response.result.rules -isnot [array]) {
+                    throw "Cloudflare did not return a WAF phase rules array for $pathOnly."
+                }
+                foreach ($rule in $response.result.rules) {
+                    if ($rule.action -isnot [string] -or [string]::IsNullOrWhiteSpace($rule.action)) {
+                        throw "Cloudflare returned a WAF phase rule without a valid action for $pathOnly."
+                    }
+                }
             }
             $connection.ResponseCache[$cacheKey] = $response
         }

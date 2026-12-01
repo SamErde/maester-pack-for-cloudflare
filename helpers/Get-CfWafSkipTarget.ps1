@@ -39,6 +39,9 @@ function Get-CfWafSkipTarget {
     if ($CustomPhase) {
         if ($null -ne $Parameters.phases) {
             if ($Parameters.phases -isnot [array] -or $Parameters.phases.Count -eq 0) { return 'Unknown' }
+            foreach ($phase in $Parameters.phases) {
+                if ($phase -isnot [string] -or [string]::IsNullOrWhiteSpace($phase)) { return 'Unknown' }
+            }
             if ($Parameters.phases -ccontains 'http_request_firewall_managed') { return 'Target' }
             $recognized = $true
         }

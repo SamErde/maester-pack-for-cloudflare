@@ -23,9 +23,13 @@ function Test-CfZoneManagedWaf {
     param($Instance)
 
     $zone = $Instance.Data
-    if ($zone.type -eq 'internal') {
+    if ($zone.type -is [string] -and $zone.type -ceq 'internal') {
         Add-MtTestResultDetail -Result "Zone $($zone.name) is an internal DNS zone. Public WAF coverage does not apply." -SkippedBecause NotApplicable
         return
+    }
+    if ($zone.type -isnot [string] -or $zone.type -cnotin 'full', 'partial', 'secondary') {
+        Add-MtTestResultDetail -Result "Zone $($zone.name) has a missing or unrecognized zone type. Verify whether public WAF coverage applies." -Investigate
+        return $true
     }
     $plan = Get-CfZoneWafPlan -Plan $zone.plan
     $targetName = switch ($plan) {
@@ -34,8 +38,13 @@ function Test-CfZoneManagedWaf {
         default { 'managed WAF ruleset' }
     }
     $detail = "Zone $($zone.name) ($plan plan), $targetName"
-    if ($zone.paused -eq $true) {
+    if ($zone.paused -is [bool] -and $zone.paused) {
         Add-MtTestResultDetail -Result "$detail. The zone is paused and serves DNS only. Traffic bypasses the WAF."
+        return $false
+    }
+    $dnsOnly = $zone.meta.dns_only
+    if ($dnsOnly -is [bool] -and $dnsOnly) {
+        Add-MtTestResultDetail -Result "$detail. Cloudflare reports that this zone is configured for DNS only. Traffic bypasses the WAF."
         return $false
     }
     if ([string]::IsNullOrWhiteSpace([string]$zone.status)) {
@@ -44,6 +53,14 @@ function Test-CfZoneManagedWaf {
     if ($zone.status -ne 'active') {
         Add-MtTestResultDetail -Result "$detail. Zone status is $($zone.status). Cloudflare WAF requires an active zone."
         return $false
+    }
+    if ($zone.paused -isnot [bool]) {
+        Add-MtTestResultDetail -Result "$detail. The pause state is missing or malformed. Verify whether Cloudflare proxies traffic for this zone." -Investigate
+        return $true
+    }
+    if ($null -ne $dnsOnly -and $dnsOnly -isnot [bool]) {
+        Add-MtTestResultDetail -Result "$detail. The DNS-only flag is malformed. Verify whether Cloudflare proxies traffic for this zone." -Investigate
+        return $true
     }
     if ($plan -in 'Unknown', 'Conflicting') {
         Add-MtTestResultDetail -Result "Zone $($zone.name) has $plan plan evidence. Verify the zone plan to identify its applicable managed ruleset." -Investigate

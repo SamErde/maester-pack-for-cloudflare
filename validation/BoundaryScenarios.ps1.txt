@@ -96,7 +96,7 @@ function Test-PublicPreflightFailure {
 }
 
 function Get-BoundaryScenarios {
-    [ordered]@{
+    $cases = [ordered]@{
         'S3-cache-not-found' = @{ Run = { Test-PhaseResponseCache 'not-found' } }
         'S3-cache-null' = @{ Run = { Test-PhaseResponseCache 'null' } }
         'S3-cache-string-success' = @{ Run = { Test-PhaseResponseCache 'string-success' } }
@@ -121,4 +121,29 @@ function Get-BoundaryScenarios {
         'S5-connect-failure' = @{ Run = { Test-PublicPreflightFailure 'connect' } }
         'S5-row-failure' = @{ Run = { Test-PublicPreflightFailure 'rows' } }
     }
+    foreach ($json in '{"rules":[null]}', '{"rules":[{}]}', '{"rules":[{"action":"skip","enabled":true,"action_parameters":{"phases":[null]}}]}') {
+        $expected = if ($json.Contains('skip')) { 'Investigate' } else { 'Error' }
+        $name = if ($json.Contains('skip')) { 'F4-null-skip-phase' } elseif ($json.Contains('{}')) { 'S3-missing-rule-action' } else { 'S3-null-rule' }
+        $cases.Add($name, @{
+            Ids = @('MP.SE.CF.1012')
+            Rows = 2
+            Errors = if ($expected -eq 'Error') { @('MP.SE.CF.1012') } else { @() }
+            Json = $json
+            Expected = $expected
+            Arrange = {
+                param($envelope, $path, $query, $jurisdiction, $case)
+                if ($path -eq "zones/$zone1/rulesets/phases/http_request_firewall_custom/entrypoint") {
+                    $envelope.result = ConvertFrom-Json $case.Json
+                }
+            }
+            Assert = {
+                param($rows, $case)
+                Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 $case.Expected
+                $row = $rows | Where-Object Id -eq "MP.SE.CF.1012.$zone1"
+                if ($case.Expected -eq 'Error' -and $row.ReasonDetail -notmatch 'without a valid action') { throw 'Missing malformed-rule diagnostic.' }
+                if ($case.Expected -eq 'Investigate' -and $row.ResultDetail.TestResult -notmatch 'unknown target') { throw 'Missing uncertain skip target.' }
+            }
+        })
+    }
+    $cases
 }

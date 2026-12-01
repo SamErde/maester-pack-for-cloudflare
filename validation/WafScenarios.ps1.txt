@@ -19,6 +19,8 @@ function Set-WafFixtureResponse {
         foreach ($property in 'plan','paused','status','type') {
             if ($fixture.Contains($property)) { $zone.$property = $fixture[$property] }
         }
+        if ($fixture.Contains('Meta')) { $zone | Add-Member -NotePropertyName meta -NotePropertyValue $fixture.Meta -Force }
+        foreach ($property in $fixture.Omit) { $zone.PSObject.Properties.Remove($property) }
         return
     }
     if ($Path -notmatch '/rulesets/phases/http_request_firewall_(managed|custom)/entrypoint$') { return }
@@ -202,6 +204,31 @@ function Get-WafScenarios {
         Zone1=@{Plan=@{name='Unsupported';legacy_id='other'}; Expect='Investigate'; Reason='Unknown plan evidence'; Reads=@()}
         Zone2=@{Plan=@{name='Enterprise';legacy_id='pro'}; Expect='Investigate'; Reason='Conflicting plan evidence'; Reads=@()}
         AccountReads=@()
+    })
+    $cases.Add('F5-unknown-zone-type', @{
+        Zone1=@{Omit=@('type'); Managed=@($paid); Expect='Investigate'; Reason='missing or unrecognized zone type'; Reads=@()}
+        Zone2=@{Type='future'; Paused=$true; Expect='Investigate'; Reason='public WAF coverage applies'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-unknown-pause-state', @{
+        Zone1=@{Omit=@('paused'); Managed=@($paid); Expect='Investigate'; Reason='pause state is missing or malformed'; Reads=@()}
+        Zone2=@{Paused='true'; Managed=@($paid); Expect='Investigate'; Reason='pause state is missing or malformed'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-dns-only-public', @{
+        Zone1=@{Plan=$freePlan; Omit=@('paused'); Meta=@{dns_only=$true}; Managed=@($free); Expect='Failed'; Reason=@('Free Managed Ruleset','configured for DNS only'); Reads=@()}
+        Zone2=@{Paused=$false; Meta=@{dns_only=$false}; Managed=@($paid); Expect='Passed'; Reason='unconditional'}
+    })
+    $cases.Add('F5-invalid-dns-only-state', @{
+        Zone1=@{Meta=@{dns_only='true'}; Managed=@($paid); Expect='Investigate'; Reason='DNS-only flag is malformed'; Reads=@()}
+        Zone2=@{Type='internal'; Omit=@('paused'); Meta=@{dns_only=$true}; Expect='Skipped'; Reason='internal DNS'; Reads=@()}
+        AccountReads=@()
+    })
+    $cases.Add('F5-incomplete-pause-status-precedence', @{
+        Zone1=@{Paused=0; Status='moved'; Expect='Failed'; Reason='status is moved'; Reads=@()}
+        Zone2=@{Omit=@('paused','status'); Expect='Error'; Reason='did not return the status'; Reads=@()}
+        AccountReads=@()
+        Errors=@('MP.SE.CF.1012')
     })
     $cases.Add('F5-failed-phase-reads', @{
         Zone1=@{Plan=$freePlan; ManagedHttp=403; Expect='Error'; Reason='HTTP 403'; Reads=@('managed')}
