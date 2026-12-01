@@ -1,6 +1,6 @@
 # Account discovery and read permissions
 
-The run requires one 32-character account ID. The connector keeps the bearer token in Maester session state. When using the documented environment variable, remove that process variable as well as disconnecting. `Invoke-CloudflareAPIRequest` accepts GET requests to approved Cloudflare API paths, checks the account ID in account paths, and allows zone paths only after a zone was returned by account-filtered discovery. Successful responses are cached for the connection, including pagination pages and R2 jurisdiction headers. Neither the pack nor its tests bypass that cache.
+The run requires one 32-character account ID. The connector keeps the bearer token in Maester session state. When using an environment token, remove that process variable as well as disconnecting. [Interactive and automated authentication](authentication.md) explains token choice, cleanup and safe retries. `Invoke-CloudflareAPIRequest` accepts GET requests to approved Cloudflare API paths, checks the account ID in account paths, and allows zone paths only after a zone was returned by account-filtered discovery. Successful responses are cached for the connection, including pagination pages and R2 jurisdiction headers. Neither the pack nor its tests bypass that cache.
 
 ## Discovery
 

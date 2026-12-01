@@ -2,42 +2,36 @@
 
 ![Maester Pack for Cloudflare® with an orange orbital grid](assets/banner.jpg)
 
-**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack was **unreleased and unlisted** at the December 1, 2026 review. Check [GitHub releases](https://github.com/SamErde/maester-pack-for-cloudflare/releases) for subsequent versions. PR #4 completed protected live validation on Maester 3.0.0. The release checklist tracks validation for later revisions. [Live evidence and limits](docs/live-validation.md) · [First release procedure](docs/release.md)
+**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack has a [v0.1.0 stable release](https://github.com/SamErde/maester-pack-for-cloudflare/releases/tag/v0.1.0). The commands below install that release; source changes after its tag require a later release. [Authentication guide](docs/authentication.md) · [Live evidence and limits](docs/live-validation.md)
 
 ## Run your first assessment
 
-Use Git and PowerShell 7.4 or later. Have your 32-character hexadecimal account ID and a short-lived API token ready. Grant read access to the account and zones you intend to assess. A user-owned token acts with its user's delegated access. An account-owned token can serve as a dedicated integration credential. Either way, check 1008 inventories **account-owned** tokens only. [Permissions by endpoint](docs/discovery-permissions.md)
+Use PowerShell 7.4 or later and Maester 3.0.0 or later. Have your 32-character hexadecimal account ID and a scoped, read-only **Cloudflare API token** ready. A user-owned token is suitable for an interactive assessment; an account-owned token is suitable for automation where the required API endpoints support it. Check 1008 inventories **account-owned** tokens only. [Choose and protect the credential](docs/authentication.md) · [Permissions by endpoint](docs/discovery-permissions.md)
 
-Start a fresh PowerShell session in a private working directory with room for two new folders. The first holds the unreleased source. The second holds the project configuration, lock file and report. Review the local pack's Medium risk rating and network destination (`api.cloudflare.com`) when Maester asks for approval.
+Start a fresh PowerShell session in a private working directory. The assessment folder holds the project configuration, lock file and report. Review the pack's Medium risk rating, published version and network destination (`api.cloudflare.com`) when Maester asks for approval.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 Install-Module Maester -RequiredVersion 3.0.0 -Repository PSGallery -Scope CurrentUser
 Import-Module Maester -RequiredVersion 3.0.0
 
-git clone --branch main https://github.com/SamErde/maester-pack-for-cloudflare.git
-if ($LASTEXITCODE -ne 0) { throw 'Pack checkout failed.' }
-$packPath = (Resolve-Path ./maester-pack-for-cloudflare).Path
-$validation = Test-MtPack -Path $packPath
-if (-not $validation.IsValid -or $validation.Errors -or $validation.Warnings) {
-    throw "Pack validation failed: $($validation.Errors + $validation.Warnings -join ', ')"
-}
-
 New-Item -ItemType Directory -Path ./cloudflare-assessment | Out-Null
 Push-Location ./cloudflare-assessment
 try {
-    Install-MtPack $packPath -Scope Project
-    $settings = @{ AccountId = (Read-Host 'Cloudflare account ID').Trim() }
-    $env:MAESTER_SE_CF_API_APITOKEN = Read-Host 'Cloudflare API token' -MaskInput
-    Connect-Maester -Service SE.CF.Api -ServiceSetting $settings
+    Install-MtPack samerde/maester-pack-for-cloudflare -Version 0.1.0 -Scope Project
+    Disconnect-Maester | Out-Null
+    Connect-Maester -Service SE.CF.Api -ServiceSetting @{
+        AccountId = (Read-Host 'Cloudflare account ID').Trim()
+        ApiToken  = Read-Host 'Cloudflare API token' -MaskInput
+    } | Out-Null
+    if (-not (Test-MtConnection -Service SE.CF.Api)) { throw 'Cloudflare connection settings were rejected.' }
     Invoke-Maester -Path . -Pack SE.CF -SkipBuiltIn -NonInteractive
 } finally {
-    Remove-Item Env:MAESTER_SE_CF_API_APITOKEN -ErrorAction SilentlyContinue
     try { Disconnect-Maester } finally { Pop-Location }
 }
 ```
 
-Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory, reconnect and run the installed pack. To focus discovery results, add `ZoneId` or `BucketName` to `$settings` before connecting. Each filter applies to its own resource family after discovery. [Maester Packs](https://maester.dev/docs/packs/)
+Maester normally waits 72 hours before installing a new release. If it reports that v0.1.0 is inside that cooldown, review the [published release](https://github.com/SamErde/maester-pack-for-cloudflare/releases/tag/v0.1.0) and repeat the install command with `-IncludeRecent` only if you accept the recent version. Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory in a fresh session. To focus discovery results, add `ZoneId` or `BucketName` to the `-ServiceSetting` hashtable. Each filter applies to its own resource family after discovery. [Automated runs and safe retries](docs/authentication.md) · [Maester Packs](https://maester.dev/docs/packs/)
 
 ## Checks
 
@@ -71,6 +65,6 @@ Set these keys under `GlobalSettings` in the assessment directory's `maester-con
 
 ## Support
 
-Report pack problems to the [pack issue tracker](https://github.com/SamErde/maester-pack-for-cloudflare/issues). Include the check ID, Maester version, pack commit and a redacted symptom. Keep tokens, account identifiers, member details and reports private. Follow [issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) for the first release.
+Report pack problems to the [pack issue tracker](https://github.com/SamErde/maester-pack-for-cloudflare/issues). Include the check ID, Maester version, pack commit and a redacted symptom. Keep tokens, account identifiers, member details and reports private.
 
 Cloudflare is a registered trademark of Cloudflare, Inc. in the United States and other jurisdictions. This community project is independent of Cloudflare, Inc. [Trademark guidelines](https://www.cloudflare.com/trademark/)

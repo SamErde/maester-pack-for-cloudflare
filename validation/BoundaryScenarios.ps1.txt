@@ -55,12 +55,20 @@ function Test-PublicPreflightFailure {
         param($runner, $failure)
         $ErrorActionPreference = 'Stop'
         $script:disconnected = $false
-        $env:CLOUDFLARE_ACCOUNT_ID = if ($failure -eq 'inputs') { 'private-sentinel' } else { 'a' * 32 }
+        $env:CLOUDFLARE_ACCOUNT_ID = if ($failure -eq 'inputs') { 'private-sentinel' }
+            elseif ($failure -eq 'inputs-newline') { ('a' * 32) + "`n" }
+            else { 'a' * 32 }
         $env:MAESTER_SE_CF_API_APITOKEN = 'private-sentinel-token'
         function Connect-Maester {
             if ($failure -eq 'connect') { throw [System.InvalidOperationException]::new('private-sentinel') }
         }
+        function Test-MtConnection { $failure -ne 'connect-status' }
         function Invoke-MtTest {
+            if ($failure -eq 'all-skipped') {
+                [pscustomobject]@{ Id = 'MP.SE.CF.1006'; Result = 'Skipped' }
+                [pscustomobject]@{ Id = 'MP.SE.CF.1011'; Result = 'Skipped' }
+                return
+            }
             [pscustomobject]@{ Id = 'MP.SE.CF.1006'; Result = 'Passed' }
             [pscustomobject]@{ Id = 'MP.SE.CF.1011'; Result = 'Skipped' }
             [pscustomobject]@{
@@ -80,9 +88,13 @@ function Test-PublicPreflightFailure {
             & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $runner))) *>&1 | ForEach-Object { $emitted.Add([string]$_) }
             ''
         } catch { $_.Exception.Message }
-        $expected = if ($failure -eq 'rows') {
-            'check errors: MP.SE.CF.1009, MP.SE.CF.1010; R2: 1009: bucket discovery [fedramp]; HTTP 403; API code 10003 | 1010: bucket domain read; unclassified error'
-        } else { "phase: $failure" }
+        $expected = switch ($failure) {
+            'rows' { 'check errors: MP.SE.CF.1009, MP.SE.CF.1010; R2: 1009: bucket discovery [fedramp]; HTTP 403; API code 10003 | 1010: bucket domain read; unclassified error' }
+            'inputs-newline' { 'phase: inputs' }
+            'connect-status' { 'phase: connect' }
+            'all-skipped' { 'phase: inspect-rows' }
+            default { "phase: $failure" }
+        }
         $expected = "Live Cloudflare validation failed ($expected). Resource details are withheld from this public workflow; reproduce and inspect the result privately."
         if ($message -cne $expected -or $emitted.Count -or -not $script:disconnected -or
             (Test-Path Env:CLOUDFLARE_ACCOUNT_ID) -or (Test-Path Env:MAESTER_SE_CF_API_APITOKEN)) {
@@ -95,8 +107,92 @@ function Test-PublicPreflightFailure {
     }
 }
 
+function Test-FailedReconnectClearsState {
+    $accountB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    $previousToken = [Environment]::GetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', 'Process')
+    try {
+        Remove-Item Env:MAESTER_SE_CF_API_APITOKEN -ErrorAction SilentlyContinue
+        $invalidSettings = @(
+            @{ Name = 'account'; Value = @{ AccountId = 'invalid'; ApiToken = 'synthetic-b' } }
+            @{ Name = 'account-newline'; Value = @{ AccountId = "$accountId`n"; ApiToken = 'synthetic-b' } }
+            @{ Name = 'missing-token'; Value = @{ AccountId = $accountB; ApiToken = '' } }
+            @{ Name = 'zone'; Value = @{ AccountId = $accountB; ZoneId = 'invalid'; ApiToken = 'synthetic-b' } }
+            @{ Name = 'zone-newline'; Value = @{ AccountId = $accountB; ZoneId = "$zone1`n"; ApiToken = 'synthetic-b' } }
+            @{ Name = 'bucket'; Value = @{ AccountId = $accountB; BucketName = 'invalid_name'; ApiToken = 'synthetic-b' } }
+            @{ Name = 'bucket-newline'; Value = @{ AccountId = $accountB; BucketName = "sample-bucket`n"; ApiToken = 'synthetic-b' } }
+        )
+        foreach ($case in $invalidSettings) {
+            Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $accountId; ApiToken = 'synthetic-a' } | Out-Null
+            $oldState = Get-MtConnectionState -Service SE.CF.Api
+            if (-not (Test-MtConnection -Service SE.CF.Api) -or $oldState.AccountId -cne $accountId) {
+                throw "Could not establish synthetic account A for $($case.Name)."
+            }
+            $oldState.ResponseCache['sentinel'] = 'old response'
+            $oldState.AllowedZoneIds[$zone1] = $true
+            $global:CfCalls.Clear()
+
+            Connect-Maester -Service SE.CF.Api -ServiceSetting $case.Value | Out-Null
+            if ((Test-MtConnection -Service SE.CF.Api) -or $null -ne (Get-MtConnectionState -Service SE.CF.Api)) {
+                throw "Failed $($case.Name) reconnect retained a Cloudflare connection."
+            }
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006)
+            if ($rows.Count -ne 1 -or $rows[0].Result -ne 'Skipped' -or $global:CfCalls.Count -ne 0) {
+                throw "Failed $($case.Name) reconnect allowed a Cloudflare read."
+            }
+        }
+
+        Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $accountId; ApiToken = 'synthetic-a' } | Out-Null
+        $previousWhatIf = $WhatIfPreference
+        try {
+            $WhatIfPreference = $true
+            Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = 'invalid'; ApiToken = 'synthetic-b' } | Out-Null
+            if ((Test-MtConnection -Service SE.CF.Api) -or $null -ne (Get-MtConnectionState -Service SE.CF.Api)) {
+                throw 'Failed reconnection retained account A when WhatIfPreference was set.'
+            }
+        } finally {
+            $WhatIfPreference = $previousWhatIf
+        }
+
+        Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $accountB; ApiToken = 'synthetic-b' } | Out-Null
+        $newState = Get-MtConnectionState -Service SE.CF.Api
+        if (-not (Test-MtConnection -Service SE.CF.Api) -or $newState.AccountId -cne $accountB -or
+            $newState.ApiToken -cne 'synthetic-b' -or $newState.ResponseCache.Count -ne 0 -or
+            $newState.AllowedZoneIds.Count -ne 0) {
+            throw 'A fresh connection to account B retained account A state or did not connect.'
+        }
+    } finally {
+        [Environment]::SetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', $previousToken, 'Process')
+    }
+}
+
+function Test-TransportExceptionSanitization {
+    $state = @{
+        AccountId = $accountId
+        ApiToken = 'synthetic'
+        ResponseCache = @{}
+        AllowedZoneIds = @{}
+    }
+    function Get-MtConnectionState { $state }
+    function Invoke-RestMethod { throw [System.InvalidOperationException]::new('sensitive-transport-sentinel') }
+    . (Join-Path $packPath 'helpers/Invoke-CloudflareAPIRequest.ps1')
+
+    $failure = try {
+        Invoke-CloudflareAPIRequest -Path "accounts/$accountId" | Out-Null
+        $null
+    } catch { $_ }
+    if (-not $failure -or $failure.Exception.Message -notmatch 'Cloudflare API GET failed' -or
+        $failure.Exception.Message -match 'sensitive-transport-sentinel' -or
+        $failure.Exception.ToString() -match 'sensitive-transport-sentinel' -or
+        $failure.ToString() -match 'sensitive-transport-sentinel' -or
+        $null -ne $failure.Exception.InnerException -or $state.ResponseCache.Count -ne 0) {
+        throw 'The sanitized transport failure retained raw error details or was cached.'
+    }
+}
+
 function Get-BoundaryScenarios {
     $cases = [ordered]@{
+        'A-auth-reconnect' = @{ Run = { Test-FailedReconnectClearsState } }
+        'A-auth-transport-error' = @{ Run = { Test-TransportExceptionSanitization } }
         'S3-cache-not-found' = @{ Run = { Test-PhaseResponseCache 'not-found' } }
         'S3-cache-null' = @{ Run = { Test-PhaseResponseCache 'null' } }
         'S3-cache-string-success' = @{ Run = { Test-PhaseResponseCache 'string-success' } }
@@ -118,7 +214,10 @@ function Get-BoundaryScenarios {
             }
         }
         'S5-input-failure' = @{ Run = { Test-PublicPreflightFailure 'inputs' } }
+        'S5-input-newline' = @{ Run = { Test-PublicPreflightFailure 'inputs-newline' } }
         'S5-connect-failure' = @{ Run = { Test-PublicPreflightFailure 'connect' } }
+        'S5-connect-status' = @{ Run = { Test-PublicPreflightFailure 'connect-status' } }
+        'S5-all-skipped' = @{ Run = { Test-PublicPreflightFailure 'all-skipped' } }
         'S5-row-failure' = @{ Run = { Test-PublicPreflightFailure 'rows' } }
     }
     foreach ($json in '{"rules":[null]}', '{"rules":[{}]}', '{"rules":[{"action":"skip","enabled":true,"action_parameters":{"phases":[null]}}]}') {
