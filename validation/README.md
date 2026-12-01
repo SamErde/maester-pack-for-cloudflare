@@ -11,3 +11,5 @@ The runner replaces `Invoke-RestMethod` with a process-local synthetic responder
 The runner does not meet the live read-only release gate. That gate requires a separately provided account ID and least-privilege Cloudflare token, inspection of resulting rows, and no committed token or sensitive API payload.
 
 The `Validate Cloudflare pack` GitHub workflow runs this same runner on pull requests and pushes to main with Maester 3.0 stable. It does not deploy or release the pack.
+
+The separate [live validation guide](../docs/live-validation.md) explains the GitHub environment and PR label used for a credential-backed API preflight. That public workflow withholds result details; private inspection is still required for the release gate.

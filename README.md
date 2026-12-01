@@ -43,4 +43,4 @@ Pack settings, set through Maester configuration, are `SeCf.DashboardSsoEnforced
 
 The helper allows only GET calls to known account, discovered-zone, R2, and managed WAF endpoints. Successful responses are cached for the Maester connection. The token may see only a subset of zones, buckets, or account-owned tokens: Cloudflare's account token list can be limited to tokens created by the caller. The report is an assessment of the token-visible inventory, not proof of complete account coverage. R2 Worker routes and WAF request simulation are outside these checks.
 
-The pack is not tagged or submitted to the Maester Packs index. See the [first release procedure](docs/release.md) and [issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) for the remaining gates.
+The pack is not tagged or submitted to the Maester Packs index. See the [live validation guide](docs/live-validation.md), [first release procedure](docs/release.md), and [issue #1](https://github.com/SamErde/maester-pack-for-cloudflare/issues/1) for the remaining gates.
