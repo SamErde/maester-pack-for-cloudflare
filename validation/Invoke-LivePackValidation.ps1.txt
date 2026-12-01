@@ -1,0 +1,76 @@
+# This runs only in the approved GitHub environment. Keep row details in memory:
+# this public repository's Actions logs must not contain tenant findings.
+$ErrorActionPreference = 'Stop'
+
+if ($env:CLOUDFLARE_ACCOUNT_ID -notmatch '^[0-9a-fA-F]{32}$') {
+    throw 'The Cloudflare account ID environment secret is missing or invalid.'
+}
+if ([string]::IsNullOrWhiteSpace($env:MAESTER_SE_CF_API_APITOKEN)) {
+    throw 'The Cloudflare API token environment secret is missing.'
+}
+
+$phase = 'connect'
+$errorIds = @()
+$r2Diagnostics = @()
+try {
+    Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $env:CLOUDFLARE_ACCOUNT_ID } 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null
+    $phase = 'run-checks'
+    $rows = @(Invoke-MtTest -Path . 2>$null 3>$null 4>$null 5>$null 6>$null)
+
+    $phase = 'inspect-rows'
+    if ($rows.Count -eq 0) { throw 'The live run produced no check rows.' }
+    $expectedIds = @(1001..1012 | ForEach-Object { "MP.SE.CF.$_" })
+    $seenIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($row in $rows) {
+        $id = [string]$row.Id
+        if ($id -notmatch '^(MP\.SE\.CF\.\d{4})(?:\.|$)' -or $Matches[1] -notin $expectedIds) {
+            throw 'The live run returned an unexpected check ID.'
+        }
+        $null = $seenIds.Add($Matches[1])
+    }
+    foreach ($accountId in 'MP.SE.CF.1006', 'MP.SE.CF.1011') {
+        if (-not $seenIds.Contains($accountId)) { throw 'The live run missed an account-wide check.' }
+    }
+    $errorIds = @($rows | Where-Object { $_.Result -eq 'Error' } | ForEach-Object {
+        if ([string]$_.Id -match '^(MP\.SE\.CF\.\d{4})(?:\.|$)') { $Matches[1] }
+    } | Sort-Object -Unique)
+    if ($errorIds.Count -gt 0) {
+        # ReasonDetail can include resource IDs. Extract only fixed labels and numeric API codes.
+        $r2Diagnostics = @($rows | Where-Object {
+            $_.Result -eq 'Error' -and [string]$_.Id -match '^MP\.SE\.CF\.(1009|1010)(?:\.|$)'
+        } | ForEach-Object {
+            $id = [string]$_.Id
+            $stage = if ($id -in 'MP.SE.CF.1009', 'MP.SE.CF.1010') { 'bucket discovery' } else { 'bucket domain read' }
+            $reason = [string]$_.ReasonDetail
+            $jurisdiction = if ($reason -match 'R2 bucket discovery failed in (default|eu|us|fedramp|fedramp-high) jurisdiction\.') { " [$($Matches[1])]" } else { '' }
+            $category = if ($reason -match '\bHTTP ([0-9]{3})\b') { "HTTP $($Matches[1])" }
+            elseif ($reason -match 'valid R2 bucket total') { 'invalid bucket total' }
+            elseif ($reason -match 'R2 bucket list') { 'invalid bucket list' }
+            elseif ($reason -match 'R2 cursor|R2 pagination|fewer R2 buckets|repeated an R2 bucket|changed the reported R2 bucket total') { 'bucket pagination' }
+            elseif ($reason -match 'R2 bucket outside|R2 bucket without a name') { 'invalid bucket entry' }
+            elseif ($reason -match 'r2\.dev enabled state|R2 custom domains list|valid enabled state') { 'invalid domain response' }
+            elseif ($reason -match 'Cloudflare API GET failed') { 'API transport error' }
+            elseif ($reason -match 'unsuccessful or empty response') { 'empty API response' }
+            elseif ([string]$_.ReasonCode -eq 'Timeout') { 'timeout' }
+            else { 'unclassified error' }
+            $apiCode = if ($reason -match 'Cloudflare error code: ([0-9]{1,8})\b') { "; API code $($Matches[1])" } else { '' }
+            $null = $id -match '^MP\.SE\.CF\.(1009|1010)(?:\.|$)'
+            "$($Matches[1]): $stage$jurisdiction; $category$apiCode"
+        } | Sort-Object -Unique)
+        throw 'One or more check families returned an error.'
+    }
+
+    $phase = 'summary'
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value @'
+The live Cloudflare API run completed without a check error. Result rows, resource identifiers, settings, and response payloads were not written to Actions logs or artifacts. Inspect the full results privately before treating the release gate as complete.
+'@
+} catch {
+    $diagnostic = if ($errorIds.Count -gt 0) {
+        "check errors: $($errorIds -join ', ')$(if ($r2Diagnostics.Count) { '; R2: ' + ($r2Diagnostics -join ' | ') })"
+    } else { "phase: $phase; exception: $($_.Exception.GetType().Name)" }
+    throw "Live Cloudflare validation failed ($diagnostic). Resource details are withheld from this public workflow; reproduce and inspect the result privately."
+} finally {
+    try { Disconnect-Maester 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null } catch { }
+    Remove-Item Env:MAESTER_SE_CF_API_APITOKEN -ErrorAction SilentlyContinue
+    Remove-Item Env:CLOUDFLARE_ACCOUNT_ID -ErrorAction SilentlyContinue
+}

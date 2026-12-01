@@ -1,0 +1,23 @@
+{
+  "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
+  "Summary": "Read-only security assessment of Cloudflare account settings, members, account-owned API tokens, zones, R2 buckets, and WAF managed rulesets.",
+  "Prerequisites": [
+    { "Text": "Maester 3.0 or newer, one Cloudflare Account ID, and a least-privilege API token with the read permissions described in this pack's repository." }
+  ],
+  "Connect": {
+    "Steps": [
+      { "Text": "Enter the Cloudflare API token without recording it in shell history.", "Command": "$env:MAESTER_SE_CF_API_APITOKEN = Read-Host 'Cloudflare API token' -MaskInput" },
+      { "Text": "Connect to one Cloudflare account. ZoneId and BucketName may be added as optional filters.", "Command": "Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = '<32-character-account-id>' }" }
+    ],
+    "More": "https://github.com/SamErde/maester-pack-for-cloudflare/blob/main/docs/discovery-permissions.md"
+  },
+  "Run": {
+    "Commands": [
+      { "Text": "Run this pack's checks without built-in checks.", "Command": "Invoke-Maester -Pack SE.CF -SkipBuiltIn" },
+      { "Text": "Clear the connection and token after the run.", "Command": "Disconnect-Maester; Remove-Item Env:MAESTER_SE_CF_API_APITOKEN" }
+    ],
+    "More": "https://github.com/SamErde/maester-pack-for-cloudflare#checks"
+  },
+  "AppOnly": { "Supported": false, "Text": "Use a Cloudflare API token for non-interactive reads; this pack does not use Microsoft Graph app-only authentication." },
+  "Support": { "Pack": "https://github.com/SamErde/maester-pack-for-cloudflare/issues" }
+}

@@ -1,4 +1,4 @@
-For the selected Cloudflare-authoritative zone, DNSSEC should report `active`. `pending` means the registrar delegation is not complete. This proof-of-concept check assumes a full Cloudflare DNS setup; partial, secondary, and multi-signer setups need separate applicability logic.
+For each discovered full, Cloudflare-authoritative zone, DNSSEC should report `active`. `pending` means the registrar delegation is not complete. Partial, secondary, and internal zones are Not Applicable. Multi-signer setups need separate applicability assessment.
 
 #### Remediation action
 

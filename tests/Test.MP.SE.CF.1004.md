@@ -1,4 +1,4 @@
-For the selected zone, TLS 1.3 should be enabled. Cloudflare reports `on` or `zrt` when it is enabled. `zrt` also turns on 0-RTT, which has a separate replay-risk decision; this check does not assess whether 0-RTT is appropriate.
+For each discovered public zone, TLS 1.3 should be enabled. Internal DNS zones are not applicable because they do not serve public HTTP traffic. Cloudflare reports `on` or `zrt` when it is enabled. `zrt` also turns on 0-RTT, which has a separate replay-risk decision; this check does not assess whether 0-RTT is appropriate.
 
 #### Remediation action
 

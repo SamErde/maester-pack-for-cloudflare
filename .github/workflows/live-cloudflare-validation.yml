@@ -1,0 +1,45 @@
+name: Live Cloudflare pack validation
+
+on:
+  pull_request:
+    types:
+      - labeled
+
+permissions:
+  contents: read
+
+jobs:
+  live-validate:
+    if: >-
+      github.event.pull_request.number == 4 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.label.name == 'cloudflare-live-validation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: cloudflare-live-validation
+    env:
+      MAESTER_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Validate pack and install stable Maester 3.0
+        shell: pwsh
+        run: |
+          Install-Module Maester -RequiredVersion 3.0.0 -Scope CurrentUser -Force -ErrorAction Stop
+          Import-Module Maester -RequiredVersion 3.0.0 -ErrorAction Stop
+          if ((Get-Module Maester).PrivateData.PSData.Prerelease) { throw 'Stable Maester 3.0 is required.' }
+          $validation = Test-MtPack -Path .
+          if (-not $validation.IsValid -or @($validation.Errors).Count -ne 0 -or @($validation.Warnings).Count -ne 0) {
+            throw 'Pack validation failed.'
+          }
+          Install-MtPack . -Scope User -AcceptRisk Medium -NonInteractive 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null
+      - name: Validate read-only Cloudflare API responses
+        shell: pwsh
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MAESTER_SE_CF_API_APITOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          Import-Module Maester -RequiredVersion 3.0.0 -ErrorAction Stop
+          & ([scriptblock]::Create((Get-Content validation/Invoke-LivePackValidation.ps1.txt -Raw)))

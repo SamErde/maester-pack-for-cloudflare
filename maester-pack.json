@@ -3,7 +3,7 @@
   "Id": "samerde.cloudflare",
   "Guid": "7a6908b6-f3ec-4722-9169-bce8547e549a",
   "Name": "Security Assessment for Cloudflare",
-  "Description": "Read-only Cloudflare zone security configuration checks.",
+  "Description": "Read-only security checks for Cloudflare account settings, zones, R2, and WAF.",
   "Version": "0.1.0",
   "Publisher": "samerde",
   "License": "MIT",
@@ -16,6 +16,13 @@
     "helpers"
   ],
   "Banner": "assets/banner.jpg",
+  "Guide": "maester-pack.guide.json",
+  "Settings": {
+    "SeCf.DashboardSsoEnforced": { "Type": "bool", "Default": false, "Description": "Set true only when dashboard SSO is enforced for the account members being assessed." },
+    "SeCf.TokenMaxLifetimeDays": { "Type": "int", "Default": 365, "Description": "Maximum allowed lifetime in days for an active account-owned API token." },
+    "SeCf.TokenInactivityDays": { "Type": "int", "Default": 90, "Description": "Maximum days since an active account-owned API token was last used." },
+    "SeCf.R2MustBePrivate": { "Type": "bool", "Default": false, "Description": "Treat an enabled public R2 endpoint as a failure instead of requiring investigation." }
+  },
   "Connectors": [
     {
       "Service": "SE.CF.Api",

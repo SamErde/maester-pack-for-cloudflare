@@ -1,0 +1,526 @@
+# Runs the pack through Invoke-MtTest with synthetic Cloudflare API envelopes.
+# The global REST mock is removed in finally, so this script never sends a request.
+$ErrorActionPreference = 'Stop'
+$accountId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+$zone1 = '11111111111111111111111111111111'
+$zone2 = '22222222222222222222222222222222'
+$zone3 = '77777777777777777777777777777777'
+$member1 = '33333333333333333333333333333333'
+$member2 = '44444444444444444444444444444444'
+$token1 = '55555555555555555555555555555555'
+$token2 = '66666666666666666666666666666666'
+$managedId = 'efb7b8c949ac4650a09736fc376e9aee'
+$global:CfFixtureNow = [datetimeoffset]::UtcNow
+
+function Assert-Result {
+    param($Rows, [string]$Id, [string]$Expected, [int]$Count = 1)
+    $matched = @($Rows | Where-Object { ($_.Id -eq $Id -or $_.Id -like "$Id.*") -and $_.Result -eq $Expected })
+    if ($matched.Count -ne $Count) {
+        $actual = @($Rows | Where-Object { $_.Id -eq $Id -or $_.Id -like "$Id.*" } | ForEach-Object { "$($_.Result):$($_.InstanceId)" }) -join ', '
+        throw "Expected $Count $Expected row(s) for $Id; got [$actual]."
+    }
+}
+
+function Assert-InstanceResult {
+    param($Rows, [string]$Id, [string]$InstanceId, [string]$Expected)
+    $matched = @($Rows | Where-Object { $_.Id -eq "$Id.$InstanceId" -and $_.Result -eq $Expected })
+    if ($matched.Count -ne 1) { throw "Expected $Expected for $Id instance $InstanceId." }
+}
+
+function Assert-ScenarioShape {
+    param($Rows, [int]$ExpectedCount, [string[]]$ExpectedErrors = @())
+    if (@($Rows).Count -ne $ExpectedCount) { throw "Expected $ExpectedCount result rows; got $(@($Rows).Count)." }
+    $actualErrors = @($Rows | Where-Object Result -eq Error | ForEach-Object { $_.Id -replace '^(MP\.SE\.CF\.\d{4}).*$', '$1' } | Sort-Object)
+    $wantedErrors = @($ExpectedErrors | Sort-Object)
+    if (($actualErrors -join ',') -ne ($wantedErrors -join ',')) {
+        throw "Expected error IDs [$($wantedErrors -join ',')]; got [$($actualErrors -join ',')]."
+    }
+}
+
+function global:Invoke-RestMethod {
+    [CmdletBinding()]
+    param($Method, [uri]$Uri, $Headers, $TimeoutSec)
+    if ($Method -ne 'Get' -or $Uri.Host -ne 'api.cloudflare.com') { throw 'Unexpected synthetic transport call.' }
+    $path = $Uri.AbsolutePath.TrimStart('/') -replace '^client/v4/', ''
+    $query = $Uri.Query
+    $jurisdiction = if ($Headers['cf-r2-jurisdiction']) { $Headers['cf-r2-jurisdiction'] } else { 'default' }
+    $callKey = "$jurisdiction|$path$query"
+    $global:CfCalls[$callKey] = 1 + [int]$global:CfCalls[$callKey]
+    $result = $null
+    $info = $null
+    if ($global:CfScenario -eq 'api-error' -and $path -eq "accounts/$accountId") { throw 'Synthetic Cloudflare API failure.' }
+    if ($global:CfScenario -eq 'permissions' -and $path -match '/(members|tokens|r2/buckets)') { throw 'Synthetic permission denial.' }
+    if ($global:CfScenario -eq 'http-403' -and $path -eq "accounts/$accountId/members") {
+        $forbidden = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden)
+        $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic forbidden', $forbidden)
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'SyntheticForbidden', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"errors":[{"code":10000,"message":"secret fixture text"}]}')
+        throw $record
+    }
+    if ($path -eq "accounts/$accountId/r2/buckets" -and
+        (($global:CfScenario -eq 'r2-fedramp-denied' -and $jurisdiction -in 'fedramp', 'fedramp-high') -or
+         ($global:CfScenario -eq 'r2-default-denied' -and $jurisdiction -eq 'default') -or
+         ($global:CfScenario -eq 'r2-fedramp-other-error' -and $jurisdiction -eq 'fedramp') -or
+         ($global:CfScenario -eq 'r2-fedramp-high-bad-request' -and $jurisdiction -eq 'fedramp-high') -or
+         ($global:CfScenario -eq 'r2-fedramp-high-coded-400' -and $jurisdiction -eq 'fedramp-high') -or
+         ($global:CfScenario -eq 'r2-default-bad-request' -and $jurisdiction -eq 'default'))) {
+        $badRequest = $global:CfScenario -in 'r2-fedramp-high-bad-request', 'r2-fedramp-high-coded-400', 'r2-default-bad-request'
+        $response = [System.Net.Http.HttpResponseMessage]::new($(if ($badRequest) { [System.Net.HttpStatusCode]::BadRequest } else { [System.Net.HttpStatusCode]::Forbidden }))
+        $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic R2 denial', $response)
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'SyntheticR2Forbidden', [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+        $code = if ($global:CfScenario -in 'r2-fedramp-other-error', 'r2-fedramp-high-coded-400') { 10000 }
+            elseif ($badRequest) { $null } else { 10003 }
+        $errorBody = if ($null -eq $code) { '{"errors":[{"message":"secret fixture text"}]}' }
+            else { '{"errors":[{"code":' + $code + ',"message":"secret fixture text"}]}' }
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($errorBody)
+        throw $record
+    }
+    if ($global:CfScenario -in 'waf-absent', 'waf-absent-account-only' -and $path -match '/rulesets/phases/') {
+        $notFound = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)
+        throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('not found', $notFound)
+    }
+    switch -Regex ($path) {
+        '^zones$' {
+            if ($global:CfScenario -eq 'empty') { $result = @(); $info = @{total_pages=1}; break }
+            $page = if ($query -match 'page=3(?:&|$)') { 3 } elseif ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'zone-boundary') {
+                if ($page -eq 1) { $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);name="zone$_.example";type='full';status='active';account=@{id=$accountId}} }) }
+                else { $result = [object[]]@() }
+                $info = $null
+                break
+            }
+            if ($global:CfScenario -eq 'zone-server-page-size') {
+                $numbers = if ($page -eq 1) { 1..5 } else { @(6) }
+                $result = @($numbers | ForEach-Object { @{id=('{0:x32}' -f $_);name="zone$_.example";type='full';status='active';account=@{id=$accountId}} })
+                $info = @{page=$page;per_page=5;count=@($result).Count}
+                break
+            }
+            if ($global:CfScenario -eq 'truncated-zone' -and $page -eq 2) { $result=@();$info=@{total_pages=2};break }
+            $id = if ($page -eq 1 -or ($global:CfScenario -eq 'zone-duplicate' -and $page -eq 2)) { $zone1 } elseif ($page -eq 2) { $zone2 } else { $zone3 }
+            $type = if ($page -eq 1) { 'full' } elseif ($page -eq 2) { 'partial' } else { 'internal' }
+            $zoneStatus = if ($page -eq 1 -and $global:CfScenario -eq 'pending-zone') { 'pending' } elseif ($page -eq 1 -and $global:CfScenario -eq 'moved-zone') { 'moved' } elseif ($page -eq 1 -and $global:CfScenario -eq 'missing-status-zone') { $null } else { 'active' }
+            $result = @([pscustomobject]@{id=$id;name="zone$page.example";type=$type;status=$zoneStatus;paused=($global:CfScenario -eq 'paused-zone' -and $page -eq 1);account=@{id=$accountId};plan=@{legacy_id='pro';name='Pro'}})
+            $info = @{total_pages=$(if($global:CfScenario -eq 'internal-zone'){3}else{2})}
+            if ($global:CfScenario -eq 'zone-duplicate') { $info.page=$page; $info.count=1 }
+            if ($global:CfScenario -eq 'zone-count-short' -and $page -eq 1) { $info.count = 2 }
+            if ($global:CfScenario -eq 'zone-page-wrong' -and $page -eq 1) { $info.page = 2 }
+            break
+        }
+        '^accounts/[a-f0-9]{32}$' {
+            $result = @{id=$accountId;settings=@{enforce_twofactor=$true}}
+            break
+        }
+        '/members$' {
+            if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
+            $page = if ($query -match 'page=2(?:&|$)') { 2 } else { 1 }
+            if ($global:CfScenario -eq 'member-boundary') {
+                if ($page -eq 1) { $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);status='accepted';user=@{email="member$($_)@example.test";two_factor_authentication_enabled=$true}} }) }
+                else { $result = [object[]]@() }
+                $info = $null
+                break
+            }
+            if ($global:CfScenario -eq 'member-dropped-total') {
+                if ($page -eq 1) {
+                    $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);status='accepted';user=@{email="member$($_)@example.test";two_factor_authentication_enabled=$true}} })
+                    $info = @{page=1;per_page=50;total_count=100}
+                } else { $result = [object[]]@(); $info = $null }
+                break
+            }
+            if ($global:CfScenario -eq 'member-overcount') {
+                $result = @((1..50) | ForEach-Object { @{id=('{0:x32}' -f $_);status='accepted';user=@{email="member$($_)@example.test";two_factor_authentication_enabled=$true}} })
+                $info = @{page=1;count=50;per_page=50;total_count=1}
+                break
+            }
+            if ($global:CfScenario -eq 'count-only-truncated') {
+                $result=@(@{id=$member1;status='accepted';user=@{email='member1@example.test';two_factor_authentication_enabled=$true}})
+                $info=@{total_count=2}
+                break
+            }
+            if ($global:CfScenario -in 'truncated-page','truncated-final-page' -and $page -eq 2) {
+                $result=@();$info=@{page=2;per_page=1;total_count=$(if($global:CfScenario -eq 'truncated-page'){3}else{2})};break
+            }
+            $id = if ($page -eq 1) { $member1 } else { $member2 }
+            $result = @(@{id=$id;status='accepted';user=@{email="member$page@example.test";two_factor_authentication_enabled=($page -eq 1)}})
+            $info=@{page=$page;per_page=1;total_count=$(if($global:CfScenario -eq 'truncated-page'){3}else{2})}
+            break
+        }
+        '/tokens$' {
+            if ($global:CfScenario -eq 'empty') { $result=@();$info=@{total_pages=1};break }
+            $page = if ($query -match '(?:^|&)page=(\d+)(?:&|$)') { [int]$Matches[1] } else { 1 }
+            if ($page -gt 2 -or ($page -gt 1 -and $global:CfScenario -notin 'token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page','token-short-nonterminal')) {
+                $result = [object[]]@(); $info = $null; break
+            }
+            if ($global:CfScenario -eq 'token-short-nonterminal') {
+                $number = if ($page -eq 1) { 1 } else { 2 }
+                $result = @(@{id=('{0:x32}' -f $number);name="token$number";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')})
+                $info = $null
+                break
+            }
+            if ($global:CfScenario -eq 'token-count-short') {
+                $result = @((1..10) | ForEach-Object { @{id=('{0:x32}' -f $_);name="token$_";status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')} })
+                $info = @{page=1;count=50;per_page=50;total_count=10}
+                break
+            }
+            if ($global:CfScenario -in 'token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page') {
+                $pageSize = if ($global:CfScenario -eq 'token-server-page-size') { 20 } else { 50 }
+                if ($page -eq 1) { $numbers = 1..$pageSize }
+                elseif ($global:CfScenario -in 'token-filtered-extra','token-wrong-page') { $numbers = 51..60 }
+                elseif ($global:CfScenario -eq 'token-server-page-size') { $numbers = 21..30 }
+                else { $numbers = @() }
+                if ($numbers.Count) { $result = @($numbers | ForEach-Object {
+                    $expiry = if ($_ -gt $pageSize) { $global:CfFixtureNow.AddDays(-1) } else { $global:CfFixtureNow.AddDays(60) }
+                    @{id=('{0:x32}' -f $_);name="token$_";status=$(if($_ -gt $pageSize){'expired'}else{'active'});issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$expiry.ToString('o')}
+                }) } else { $result = [object[]]@() }
+                $reportedPage = if ($global:CfScenario -eq 'token-wrong-page' -and $page -eq 2) { 3 } else { $page }
+                $info = @{page=$reportedPage;count=@($result).Count;per_page=$pageSize;total_count=$pageSize}
+                break
+            }
+            $result = @(
+                @{id=$token1;name='token1';status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$global:CfFixtureNow.AddDays(60).ToString('o')}
+                @{id=$token2;name='token2';status='active';issued_on=$global:CfFixtureNow.AddDays(-30).ToString('o');last_used_on=$global:CfFixtureNow.AddDays(-10).ToString('o');expires_on=$null}
+            )
+            $info=@{page=1;per_page=50;total_count=2}
+            break
+        }
+        '/r2/buckets$' {
+            if ($global:CfScenario -eq 'empty' -or $jurisdiction -ne 'default') { $result=@{buckets=@()};$info=@{total_count=0;cursor=$null};break }
+            if ($global:CfScenario -eq 'r2-missing-buckets') { $result=@{};$info=@{total_count=2;cursor=$null};break }
+            if ($global:CfScenario -eq 'r2-case-distinct-cursors') {
+                if ($query -notmatch 'cursor=') { $result=@{buckets=@(@{name='first-bucket';jurisdiction='default'})};$next='AbC' }
+                elseif ($query -cmatch 'cursor=AbC') { $result=@{buckets=@(@{name='second-bucket';jurisdiction='default'})};$next='aBc' }
+                else { $result=@{buckets=@(@{name='third-bucket';jurisdiction='default'})};$next=$null }
+                $info=@{total_count=3;cursor=$next}
+                break
+            }
+            if ($query -notmatch 'cursor=') {
+                $bucketJurisdiction = if ($global:CfScenario -eq 'r2-wrong-jurisdiction') { 'eu' } else { 'default' }
+                $result=@{buckets=@(@{name='first-bucket';jurisdiction=$bucketJurisdiction})}
+                $info=@{total_count=$(if($global:CfScenario -eq 'r2-short-total'){3}else{2});cursor='next'}
+                if ($global:CfScenario -eq 'r2-missing-total') { $info.Remove('total_count') }
+            } elseif ($global:CfScenario -eq 'r2-empty-intermediate' -and $query -match 'cursor=next') {
+                $result=@{buckets=@()};$info=@{total_count=2;cursor='after-empty'}
+            } elseif ($global:CfScenario -eq 'r2-cursor-cycle' -and $query -match 'cursor=cycle') {
+                $result=@{buckets=@()};$info=@{total_count=2;cursor='next'}
+            } else {
+                $result=@{buckets=@(@{name='second-bucket';jurisdiction='default'})}
+                $next = if ($global:CfScenario -eq 'r2-cursor-cycle') { 'cycle' } else { $null }
+                $info=@{total_count=$(if($global:CfScenario -eq 'r2-short-total' -or $global:CfScenario -eq 'r2-changing-total'){3}else{2});cursor=$next}
+            }
+            break
+        }
+        '/domains/managed$' {
+            $result=@{enabled=($path -match 'first-bucket');domain='example.r2.dev'}
+            break
+        }
+        '/domains/custom$' {
+            if ($path -match 'second-bucket') {
+                $domain = @{domain='assets.example.test';enabled=$true}
+                if ($global:CfScenario -eq 'r2-malformed') { $domain.Remove('enabled') }
+                if ($global:CfScenario -eq 'r2-unknown') { $domain.enabled = 'unknown' }
+                $result=[pscustomobject]@{domains=[object[]]@($domain)}
+            } else {
+                $result=[pscustomobject]@{domains=[object[]]@()}
+            }
+            break
+        }
+        '/settings/' {
+            $setting = ($path -split '/')[-1]
+            $value = switch ($setting) { 'always_use_https' {'on'} 'ssl' {'full'} 'min_tls_version' {'1.2'} 'tls_1_3' {'on'} default {throw "Unexpected setting $setting"} }
+            $result=@{id=$setting;value=$value}
+            break
+        }
+        '/dnssec$' { $result=@{status='active'};break }
+        '/rulesets/phases/http_request_firewall_custom/entrypoint$' {
+            if ($global:CfScenario -eq 'waf-skips' -and $path -match $zone1) {
+                $rules = @(@{action='skip';enabled=$true;expression='true';action_parameters=@{phases=@('http_request_firewall_managed')}})
+            } elseif ($global:CfScenario -eq 'custom-execute' -and $path -match $zone1) {
+                $rules = @(@{action='execute';enabled=$true;expression='true';action_parameters=@{id='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'}})
+            } else { $rules = @() }
+            $result=@{id='dddddddddddddddddddddddddddddddd';rules=[object[]]$rules}
+            break
+        }
+        '^accounts/.*/rulesets/phases/' {
+            $rules = if ($global:CfScenario -eq 'zone-clean') { @() } else { @(@{action='execute';enabled=$true;expression='cf.zone.plan eq "ENT"';action_parameters=@{id=$managedId}}) }
+            if ($global:CfScenario -eq 'account-managed-skip') {
+                $rules = @(@{action='skip';enabled=$true;expression='true';action_parameters=@{rulesets=@{$managedId=@()}}}) + $rules
+            }
+            $result=@{id='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';rules=[object[]]$rules}
+            break
+        }
+        '^zones/.*/rulesets/phases/' {
+            if ($path -match $zone1 -and $global:CfScenario -eq 'waf-skips') {
+                $rules = @(
+                    @{action='skip';enabled=$true;expression='true';action_parameters=@{rulesets=@($managedId)}}
+                    @{action='execute';enabled=$true;expression='true';action_parameters=@{id=$managedId;overrides=@{action='log'}}}
+                )
+            } elseif ($path -match $zone1) {
+                $rules = @(@{action='execute';enabled=$true;expression='true';action_parameters=@{id=$managedId}})
+            } else { $rules = @() }
+            $result=@{id='cccccccccccccccccccccccccccccccc';rules=[object[]]$rules}
+            break
+        }
+        default { throw "Unexpected synthetic path: $path" }
+    }
+    [pscustomobject]@{success=$true;result=$result;result_info=$(if($null -ne $info){[pscustomobject]$info}else{$null})}
+}
+
+try {
+    $packPath = if ($PSScriptRoot) { Split-Path $PSScriptRoot -Parent } else { (Get-Location).Path }
+    $previousApiToken = [Environment]::GetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', 'Process')
+    $validation = Test-MtPack -Path $packPath
+    if (-not $validation.IsValid) { throw 'Pack validation failed.' }
+    $null = Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006
+    $scenarios = @(
+        'baseline', 'permissions', 'empty', 'api-error', 'http-403', 'truncated-page',
+        'truncated-final-page', 'count-only-truncated', 'truncated-zone', 'internal-zone',
+        'zone-clean', 'paused-zone', 'pending-zone', 'moved-zone', 'missing-status-zone',
+        'r2-malformed', 'r2-unknown', 'policy', 'waf-absent', 'waf-absent-account-only', 'waf-skips',
+        'account-managed-skip', 'custom-execute', 'sso', 'filters',
+        'zone-boundary', 'zone-count-short', 'zone-page-wrong', 'member-boundary',
+        'token-filtered-extra', 'token-boundary', 'token-server-page-size', 'r2-missing-buckets', 'r2-missing-total',
+        'r2-short-total', 'r2-changing-total', 'r2-cursor-cycle', 'r2-empty-intermediate',
+        'r2-wrong-jurisdiction', 'zone-duplicate', 'zone-server-page-size', 'token-wrong-page',
+        'token-count-short', 'r2-case-distinct-cursors', 'member-dropped-total', 'token-short-nonterminal', 'member-overcount',
+        'r2-fedramp-denied', 'r2-default-denied', 'r2-fedramp-other-error',
+        'r2-fedramp-high-bad-request', 'r2-fedramp-high-coded-400', 'r2-default-bad-request'
+    )
+    $expectedRowCounts = @{
+        baseline=22; permissions=18; empty=12; 'api-error'=22; 'http-403'=21
+        'truncated-page'=21; 'truncated-final-page'=21; 'count-only-truncated'=21; 'truncated-zone'=16
+        'internal-zone'=28; 'zone-clean'=22; 'paused-zone'=22; 'pending-zone'=22; 'moved-zone'=22; 'missing-status-zone'=22
+        'r2-malformed'=22; 'r2-unknown'=22; policy=4; 'waf-absent'=22; 'waf-absent-account-only'=1; 'waf-skips'=22
+        'account-managed-skip'=22; 'custom-execute'=22; sso=3; filters=14
+        'zone-boundary'=50; 'zone-count-short'=16; 'zone-page-wrong'=16; 'member-boundary'=50
+        'token-filtered-extra'=60; 'token-boundary'=50; 'token-server-page-size'=30; 'r2-missing-buckets'=20; 'r2-missing-total'=20
+        'r2-short-total'=20; 'r2-changing-total'=20; 'r2-cursor-cycle'=20; 'r2-empty-intermediate'=22
+        'r2-wrong-jurisdiction'=20
+        'zone-duplicate'=16; 'zone-server-page-size'=6; 'token-wrong-page'=1; 'token-count-short'=1; 'r2-case-distinct-cursors'=24
+        'member-dropped-total'=1; 'token-short-nonterminal'=2; 'member-overcount'=1
+        'r2-fedramp-denied'=26; 'r2-default-denied'=20; 'r2-fedramp-other-error'=20
+        'r2-fedramp-high-bad-request'=24; 'r2-fedramp-high-coded-400'=20; 'r2-default-bad-request'=20
+    }
+    $expectedErrors = @{
+        permissions=@('MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010')
+        'api-error'=@('MP.SE.CF.1006'); 'http-403'=@('MP.SE.CF.1007')
+        'truncated-page'=@('MP.SE.CF.1007'); 'truncated-final-page'=@('MP.SE.CF.1007')
+        'count-only-truncated'=@('MP.SE.CF.1007')
+        'member-dropped-total'=@('MP.SE.CF.1007')
+        'member-overcount'=@('MP.SE.CF.1007')
+        'truncated-zone'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'r2-malformed'=@('MP.SE.CF.1010'); 'r2-unknown'=@('MP.SE.CF.1010')
+        'missing-status-zone'=@('MP.SE.CF.1012')
+        'zone-count-short'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'zone-page-wrong'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'r2-missing-buckets'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-missing-total'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-short-total'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-changing-total'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-cursor-cycle'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-wrong-jurisdiction'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'zone-duplicate'=@('MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012')
+        'token-wrong-page'=@('MP.SE.CF.1008'); 'token-count-short'=@('MP.SE.CF.1008')
+        'r2-default-denied'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-fedramp-other-error'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-fedramp-high-coded-400'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+        'r2-default-bad-request'=@('MP.SE.CF.1009','MP.SE.CF.1010')
+    }
+    foreach ($scenario in $scenarios) {
+        $global:CfScenario = $scenario
+        $global:CfCalls = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
+        Write-Host "Running synthetic scenario: $scenario"
+        $serviceSetting = @{AccountId=$accountId;ApiToken='synthetic-token'}
+        if ($scenario -eq 'baseline') {
+            $env:MAESTER_SE_CF_API_APITOKEN = 'synthetic-token'
+            $serviceSetting.Remove('ApiToken')
+        }
+        if ($scenario -eq 'filters') { $serviceSetting.ZoneId=$zone1; $serviceSetting.BucketName='first-bucket' }
+        Connect-Maester -Service SE.CF.Api -ServiceSetting $serviceSetting | Out-Null
+        if ($scenario -eq 'policy') {
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1009 -Parameter @{R2MustBePrivate=$true})
+            $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1010 -Parameter @{R2MustBePrivate=$true})
+        } elseif ($scenario -eq 'waf-absent-account-only') {
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1011)
+        } elseif ($scenario -eq 'sso') {
+            $rows = @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1006 -Parameter @{DashboardSsoEnforced=$true})
+            $rows += @(Invoke-MtTest -Path $packPath -Id MP.SE.CF.1007 -Parameter @{DashboardSsoEnforced=$true})
+        } elseif ($scenario -in 'zone-boundary','zone-server-page-size','member-boundary','member-dropped-total','member-overcount','token-filtered-extra','token-boundary','token-server-page-size','token-wrong-page','token-count-short','token-short-nonterminal') {
+            $testId = if ($scenario -in 'zone-boundary','zone-server-page-size') { 'MP.SE.CF.1001' } elseif ($scenario -in 'member-boundary','member-dropped-total','member-overcount') { 'MP.SE.CF.1007' } else { 'MP.SE.CF.1008' }
+            $rows = @(Invoke-MtTest -Path $packPath -Id $testId)
+        } else {
+            $rows = @(Invoke-MtTest -Path $packPath)
+        }
+        $rows | Where-Object Result -eq Error | ForEach-Object { Write-Host "ERROR $($_.Id): $($_.ErrorRecord)" }
+        Assert-ScenarioShape $rows $expectedRowCounts[$scenario] $expectedErrors[$scenario]
+        if ($scenario -eq 'baseline') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 2
+            foreach ($id in 'MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004') { Assert-Result $rows $id Passed 2 }
+            Assert-Result $rows MP.SE.CF.1005 Passed
+            Assert-Result $rows MP.SE.CF.1005 Skipped 1
+            Assert-Result $rows MP.SE.CF.1006 Passed
+            Assert-Result $rows MP.SE.CF.1007 Passed
+            Assert-Result $rows MP.SE.CF.1007 Failed
+            Assert-Result $rows MP.SE.CF.1008 Passed
+            Assert-Result $rows MP.SE.CF.1008 Failed
+            Assert-Result $rows MP.SE.CF.1009 Passed
+            Assert-Result $rows MP.SE.CF.1009 Investigate 1
+            Assert-Result $rows MP.SE.CF.1010 Passed 1
+            Assert-Result $rows MP.SE.CF.1010 Investigate 1
+            Assert-Result $rows MP.SE.CF.1011 Investigate
+            Assert-Result $rows MP.SE.CF.1012 Investigate 2
+            if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=1&per_page=50"] -ne 1) {
+                throw 'Zone discovery was not cached across tests.'
+            }
+        } elseif ($scenario -eq 'permissions') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 2
+            foreach ($id in 'MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010') { Assert-Result $rows $id Error }
+        } elseif ($scenario -eq 'empty') {
+            foreach ($id in 'MP.SE.CF.1001','MP.SE.CF.1007','MP.SE.CF.1008','MP.SE.CF.1009','MP.SE.CF.1010') { Assert-Result $rows $id Skipped }
+            Assert-Result $rows MP.SE.CF.1006 Passed
+        } elseif ($scenario -eq 'api-error') {
+            Assert-Result $rows MP.SE.CF.1006 Error
+            if (@($rows | Where-Object Id -eq MP.SE.CF.1006)[0].ReasonDetail -notmatch 'cause type: RuntimeException') { throw 'Transport cause type was not retained.' }
+        } elseif ($scenario -eq 'http-403') {
+            Assert-Result $rows MP.SE.CF.1007 Error
+            $reason = [string]@($rows | Where-Object Id -eq MP.SE.CF.1007)[0].ReasonDetail
+            if ($reason -notmatch 'HTTP 403' -or $reason -notmatch 'Cloudflare error code: 10000' -or $reason -match 'secret fixture text') {
+                throw 'HTTP permission diagnostic omitted safe details or exposed the raw API message.'
+            }
+        } elseif ($scenario -in 'truncated-page','truncated-final-page','count-only-truncated') {
+            Assert-Result $rows MP.SE.CF.1007 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1007.*' }).Count) { throw 'A truncated member inventory produced partial result rows.' }
+            Assert-Result $rows MP.SE.CF.1006 Passed
+        } elseif ($scenario -eq 'truncated-zone') {
+            Assert-Result $rows MP.SE.CF.1001 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1001.*' }).Count) { throw 'A truncated zone inventory produced partial result rows.' }
+        } elseif ($scenario -eq 'internal-zone') {
+            foreach ($id in 'MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1012') { Assert-Result $rows $id Skipped 1 }
+            Assert-Result $rows MP.SE.CF.1005 Skipped 2
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone3 -and $_ -match '/(settings|rulesets)' }).Count) { throw 'Internal zone received an inapplicable settings or WAF request.' }
+        } elseif ($scenario -eq 'zone-clean') {
+            Assert-Result $rows MP.SE.CF.1012 Passed
+            Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Passed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone2 Failed
+            Assert-Result $rows MP.SE.CF.1011 Skipped
+        } elseif ($scenario -eq 'paused-zone') {
+            Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Failed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone2 Investigate
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Paused zone received an unnecessary WAF request.' }
+        } elseif ($scenario -in 'pending-zone','moved-zone') {
+            Assert-Result $rows MP.SE.CF.1012 Failed
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone1 Failed
+            Assert-InstanceResult $rows MP.SE.CF.1012 $zone2 Investigate
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match $zone1 -and $_ -match '/rulesets/' }).Count) { throw 'Inactive zone received an unnecessary WAF request.' }
+        } elseif ($scenario -eq 'missing-status-zone') {
+            Assert-Result $rows MP.SE.CF.1012 Error
+            Assert-Result $rows MP.SE.CF.1012 Investigate
+        } elseif ($scenario -in 'r2-malformed','r2-unknown') {
+            Assert-Result $rows MP.SE.CF.1010 Error
+            Assert-Result $rows MP.SE.CF.1010 Passed
+        } elseif ($scenario -eq 'policy') {
+            Assert-Result $rows MP.SE.CF.1009 Failed
+            Assert-Result $rows MP.SE.CF.1010 Failed
+        } elseif ($scenario -eq 'waf-absent') {
+            Assert-Result $rows MP.SE.CF.1011 Skipped
+            Assert-Result $rows MP.SE.CF.1012 Failed 2
+        } elseif ($scenario -eq 'waf-absent-account-only') {
+            Assert-Result $rows MP.SE.CF.1011 Skipped
+            if ($global:CfCalls.ContainsKey("default|accounts/$accountId/rulesets/phases/http_request_firewall_custom/entrypoint")) {
+                throw 'An absent account managed WAF entry point triggered an unnecessary custom-phase request.'
+            }
+        } elseif ($scenario -eq 'waf-skips') {
+            Assert-Result $rows MP.SE.CF.1012 Investigate 2
+        } elseif ($scenario -in 'account-managed-skip', 'custom-execute') {
+            Assert-Result $rows MP.SE.CF.1012 Investigate 2
+            Assert-Result $rows MP.SE.CF.1011 Investigate
+        } elseif ($scenario -eq 'sso') {
+            Assert-Result $rows MP.SE.CF.1006 Skipped
+            Assert-Result $rows MP.SE.CF.1007 Skipped 2
+        } elseif ($scenario -in 'zone-count-short','zone-page-wrong','zone-duplicate') {
+            foreach ($id in 'MP.SE.CF.1001','MP.SE.CF.1002','MP.SE.CF.1003','MP.SE.CF.1004','MP.SE.CF.1005','MP.SE.CF.1012') { Assert-Result $rows $id Error }
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1001.*' }).Count) { throw 'Invalid zone page produced partial result rows.' }
+        } elseif ($scenario -eq 'zone-boundary') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 50
+            if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=2&per_page=50"] -ne 1) { throw 'Zone boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -eq 'zone-server-page-size') {
+            Assert-Result $rows MP.SE.CF.1001 Passed 6
+            if ($global:CfCalls["default|zones?account.id=$accountId&type=full,partial,secondary,internal&page=2&per_page=50"] -ne 1) { throw 'Zone paging ignored the returned page size.' }
+        } elseif ($scenario -eq 'member-boundary') {
+            Assert-Result $rows MP.SE.CF.1007 Passed 50
+            if ($global:CfCalls["default|accounts/$accountId/members?page=2&per_page=50"] -ne 1) { throw 'Member boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -in 'member-dropped-total','member-overcount') {
+            Assert-Result $rows MP.SE.CF.1007 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1007.*' }).Count) { throw 'Member inventory with a contradictory total produced partial rows.' }
+        } elseif ($scenario -eq 'token-filtered-extra') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 50
+            Assert-Result $rows MP.SE.CF.1008 Skipped 10
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Filtered tokens stopped at the unfiltered total count.' }
+        } elseif ($scenario -eq 'token-boundary') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 50
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Token boundary did not fetch the terminal empty page.' }
+        } elseif ($scenario -eq 'token-server-page-size') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 20
+            Assert-Result $rows MP.SE.CF.1008 Skipped 10
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=2&per_page=50"] -ne 1) { throw 'Token paging ignored the returned page size.' }
+        } elseif ($scenario -eq 'token-short-nonterminal') {
+            Assert-Result $rows MP.SE.CF.1008 Passed 2
+            if ($global:CfCalls["default|accounts/$accountId/tokens?include_expired=true&page=3&per_page=50"] -ne 1) { throw 'Token paging stopped at a nonterminal short page.' }
+        } elseif ($scenario -in 'token-wrong-page','token-count-short') {
+            Assert-Result $rows MP.SE.CF.1008 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1008.*' }).Count) { throw 'Invalid token page produced partial result rows.' }
+        } elseif ($scenario -in 'r2-missing-buckets','r2-missing-total','r2-short-total','r2-changing-total','r2-cursor-cycle','r2-wrong-jurisdiction') {
+            Assert-Result $rows MP.SE.CF.1009 Error
+            Assert-Result $rows MP.SE.CF.1010 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1009.*' -or $_.Id -like 'MP.SE.CF.1010.*' }).Count) { throw 'Incomplete R2 inventory produced bucket rows.' }
+        } elseif ($scenario -eq 'r2-empty-intermediate') {
+            Assert-Result $rows MP.SE.CF.1009 Passed
+            Assert-Result $rows MP.SE.CF.1009 Investigate
+            if ($global:CfCalls["default|accounts/$accountId/r2/buckets?per_page=1000&cursor=after-empty"] -ne 1) { throw 'R2 cursor did not continue after an empty page.' }
+        } elseif ($scenario -eq 'r2-case-distinct-cursors') {
+            Assert-Result $rows MP.SE.CF.1009 Passed 2
+            Assert-Result $rows MP.SE.CF.1010 Passed 2
+            if ($global:CfCalls["default|accounts/$accountId/r2/buckets?per_page=1000&cursor=aBc"] -ne 1) { throw 'Case-distinct R2 cursor was treated as a cycle.' }
+        } elseif ($scenario -eq 'r2-fedramp-denied') {
+            foreach ($id in 'MP.SE.CF.1009', 'MP.SE.CF.1010') {
+                Assert-Result $rows $id Investigate 1
+                Assert-Result $rows $id Passed 1
+                Assert-Result $rows $id Skipped 2
+                foreach ($jurisdiction in 'fedramp', 'fedramp-high') {
+                    Assert-InstanceResult $rows $id "$jurisdiction.access-unavailable" Skipped
+                    $marker = @($rows | Where-Object Id -eq "$id.$jurisdiction.access-unavailable")[0]
+                    if ($marker.ResultDetail.TestResult -notmatch 'Bucket coverage is incomplete') { throw 'Denied FedRAMP jurisdiction did not disclose incomplete coverage.' }
+                }
+            }
+            if (@($global:CfCalls.Keys | Where-Object { $_ -match 'fedramp.*?/domains/' }).Count) { throw 'Denied FedRAMP jurisdiction received a bucket domain request.' }
+        } elseif ($scenario -eq 'r2-fedramp-high-bad-request') {
+            foreach ($id in 'MP.SE.CF.1009', 'MP.SE.CF.1010') {
+                Assert-Result $rows $id Skipped 1
+                Assert-InstanceResult $rows $id 'fedramp-high.access-unavailable' Skipped
+                $marker = @($rows | Where-Object Id -eq "$id.fedramp-high.access-unavailable")[0]
+                if ($marker.ResultDetail.TestResult -notmatch 'HTTP 400' -or $marker.ResultDetail.TestResult -match 'secret fixture text') { throw 'FedRAMP High skip did not retain safe status or exposed the API message.' }
+            }
+        } elseif ($scenario -in 'r2-default-denied', 'r2-fedramp-other-error', 'r2-fedramp-high-coded-400', 'r2-default-bad-request') {
+            Assert-Result $rows MP.SE.CF.1009 Error
+            Assert-Result $rows MP.SE.CF.1010 Error
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1009.*' -or $_.Id -like 'MP.SE.CF.1010.*' }).Count) { throw 'Nonexempt R2 denial produced partial bucket rows.' }
+        } else {
+            Assert-Result $rows MP.SE.CF.1001 Passed 1
+            Assert-Result $rows MP.SE.CF.1009 Investigate 1
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1001.*' }).Count -ne 1) { throw 'Zone filter did not restrict rows.' }
+            if (@($rows | Where-Object { $_.Id -like 'MP.SE.CF.1009.*' }).Count -ne 1) { throw 'Bucket filter did not restrict rows.' }
+        }
+        Write-Output "$scenario : $($rows.Count) Maester result rows validated"
+        Disconnect-Maester | Out-Null
+        if ($scenario -eq 'baseline') { Remove-Item Env:MAESTER_SE_CF_API_APITOKEN }
+    }
+} finally {
+    Disconnect-Maester -ErrorAction SilentlyContinue | Out-Null
+    [Environment]::SetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', $previousApiToken, 'Process')
+    Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+    Remove-Variable CfScenario -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable CfCalls -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable CfFixtureNow -Scope Global -ErrorAction SilentlyContinue
+}
