@@ -23,7 +23,9 @@ jobs:
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: cloudflare-live-validation
+    environment: ${{ vars.CLOUDFLARE_MAINTAINER_GATE == 'enabled' &&
+      github.event.pull_request.user.id == 20478745 &&
+      'cloudflare-live-maintainer' || 'cloudflare-live-validation' }}
     env:
       MAESTER_DISABLE_TELEMETRY: '1'
     steps:
