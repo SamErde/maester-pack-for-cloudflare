@@ -1,0 +1,64 @@
+$ErrorActionPreference = 'Stop'
+Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
+
+# Maester loads .ps1 files as pack code. Validation runners use .ps1.txt and
+# must be passed as script definitions so PSScriptAnalyzer actually scans them.
+$productionDirectories = @('connector', 'helpers', 'tests')
+$productionScripts = @(
+    foreach ($directory in $productionDirectories) {
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+            throw "Missing pack source directory: $directory"
+        }
+        Get-ChildItem -LiteralPath $directory -Recurse -File -Force -Filter '*.ps1'
+    }
+)
+$validationScripts = @(Get-ChildItem -LiteralPath 'validation' -Recurse -File -Force -Filter '*.ps1.txt')
+if ($productionScripts.Count -eq 0 -or $validationScripts.Count -eq 0) {
+    throw 'Static analysis found no production or validation scripts.'
+}
+
+# All analyzer errors are fatal. These three warning rules cover unsafe
+# evaluation and credential handling without baselining existing style warnings.
+$warningRules = @(
+    'PSAvoidUsingInvokeExpression'
+    'PSAvoidUsingPlainTextForPassword'
+    'PSUsePSCredentialType'
+)
+$availableRules = @(Get-ScriptAnalyzerRule | Select-Object -ExpandProperty RuleName)
+foreach ($rule in $warningRules) {
+    if ($rule -notin $availableRules) {
+        throw "Required PSScriptAnalyzer rule is missing: $rule"
+    }
+}
+
+$problems = [System.Collections.Generic.List[string]]::new()
+$root = (Get-Location).Path
+foreach ($file in @($productionScripts) + @($validationScripts)) {
+    $relativePath = [System.IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/')
+    $source = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop
+
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput(
+        $source, $file.FullName, [ref]$tokens, [ref]$parseErrors
+    )
+    foreach ($parseError in $parseErrors) {
+        $problems.Add(('{0}:{1}: ParseError: {2}' -f
+            $relativePath, $parseError.Extent.StartLineNumber, $parseError.Message))
+    }
+
+    foreach ($diagnostic in @(Invoke-ScriptAnalyzer -ScriptDefinition $source -Severity Error -ErrorAction Stop)) {
+        $problems.Add(('{0}:{1}: {2}: {3}' -f
+            $relativePath, $diagnostic.Extent.StartLineNumber, $diagnostic.RuleName, $diagnostic.Message))
+    }
+    foreach ($diagnostic in @(Invoke-ScriptAnalyzer -ScriptDefinition $source -Severity Warning -IncludeRule $warningRules -ErrorAction Stop)) {
+        $problems.Add(('{0}:{1}: {2}: {3}' -f
+            $relativePath, $diagnostic.Extent.StartLineNumber, $diagnostic.RuleName, $diagnostic.Message))
+    }
+}
+
+Write-Output "Analyzed $($productionScripts.Count) pack scripts and $($validationScripts.Count) validation scripts."
+if ($problems.Count -gt 0) {
+    $problems | ForEach-Object { Write-Output $_ }
+    throw "PowerShell static analysis failed with $($problems.Count) finding(s)."
+}

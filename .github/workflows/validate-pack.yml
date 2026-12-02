@@ -13,7 +13,14 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Analyze PowerShell sources
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -ErrorAction Stop
+          & ([scriptblock]::Create((Get-Content validation/Invoke-StaticAnalysis.ps1.txt -Raw)))
       - name: Install Maester 3.0 stable
         shell: pwsh
         run: |
