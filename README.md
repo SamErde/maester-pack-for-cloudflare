@@ -31,6 +31,8 @@ try {
 }
 ```
 
+The pinned v0.1.1 release uses the masked string prompt above. With a pack build that supports `SecureString`, use `Read-Host 'Cloudflare API token' -AsSecureString` for `ApiToken`.
+
 Maester normally waits 72 hours before installing a new release. If it reports that v0.1.1 is inside that cooldown, review the [published release](https://github.com/SamErde/maester-pack-for-cloudflare/releases) and repeat the install command with `-IncludeRecent` only if you accept the recent version. Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory in a fresh session. To focus discovery results, add `ZoneId` or `BucketName` to the `-ServiceSetting` hashtable. Each filter applies to its own resource family after discovery. [Automated runs and safe retries](docs/authentication.md) · [Maester Packs](https://maester.dev/docs/packs/)
 
 ## Checks

@@ -1,8 +1,9 @@
 # Focused boundary tests run from the same synthetic suite as the native checks.
 function Test-PhaseResponseCache {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'The token is a synthetic fixture.')]
     param([string] $ResponseKind)
 
-    $state = @{ AccountId = $accountId; ApiToken = 'synthetic'; ResponseCache = @{} }
+    $state = @{ AccountId = $accountId; ApiToken = (ConvertTo-SecureString 'synthetic' -AsPlainText -Force); ResponseCache = @{} }
     $transport = @{ Calls = 0 }
     function Get-MtConnectionState { $state }
     function Invoke-RestMethod {
@@ -108,6 +109,9 @@ function Test-PublicPreflightFailure {
 }
 
 function Test-FailedReconnectClearsState {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'The token is a synthetic fixture.')]
+    param()
+
     $accountB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     $previousToken = [Environment]::GetEnvironmentVariable('MAESTER_SE_CF_API_APITOKEN', 'Process')
     try {
@@ -153,10 +157,12 @@ function Test-FailedReconnectClearsState {
             $WhatIfPreference = $previousWhatIf
         }
 
-        Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $accountB; ApiToken = 'synthetic-b' } | Out-Null
+        $token = ConvertTo-SecureString 'synthetic-b' -AsPlainText -Force
+        Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $accountB; ApiToken = $token } | Out-Null
+        $token.Dispose()
         $newState = Get-MtConnectionState -Service SE.CF.Api
         if (-not (Test-MtConnection -Service SE.CF.Api) -or $newState.AccountId -cne $accountB -or
-            $newState.ApiToken -cne 'synthetic-b' -or $newState.ResponseCache.Count -ne 0 -or
+            $newState.ApiToken -isnot [securestring] -or -not $newState.ApiToken.IsReadOnly() -or [pscredential]::new('fixture', $newState.ApiToken).GetNetworkCredential().Password -cne 'synthetic-b' -or $newState.ResponseCache.Count -ne 0 -or
             $newState.AllowedZoneIds.Count -ne 0) {
             throw 'A fresh connection to account B retained account A state or did not connect.'
         }
@@ -166,9 +172,12 @@ function Test-FailedReconnectClearsState {
 }
 
 function Test-TransportExceptionSanitization {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'The token is a synthetic fixture.')]
+    param()
+
     $state = @{
         AccountId = $accountId
-        ApiToken = 'synthetic'
+        ApiToken = (ConvertTo-SecureString 'synthetic' -AsPlainText -Force)
         ResponseCache = @{}
         AllowedZoneIds = @{}
     }

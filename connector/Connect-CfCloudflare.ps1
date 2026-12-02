@@ -3,12 +3,13 @@ function Connect-CfCloudflare {
     .SYNOPSIS
     Keeps a Cloudflare account connection for this Maester session.
     #>
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Existing string inputs are converted immediately for protected connection state.')]
     [CmdletBinding()]
     param(
         [string] $AccountId,
         [string] $ZoneId,
         [string] $BucketName,
-        [string] $ApiToken
+        [object] $ApiToken
     )
 
     # A failed reconnection must not leave an earlier account or token active,
@@ -24,16 +25,22 @@ function Connect-CfCloudflare {
     if ($BucketName -and $BucketName -notmatch '\A[a-z0-9][a-z0-9-]{1,62}[a-z0-9]\z') {
         throw 'BucketName must be a valid R2 bucket name when supplied.'
     }
-    if ([string]::IsNullOrWhiteSpace($ApiToken)) {
-        throw 'ApiToken is required. Supply it with -ServiceSetting or MAESTER_SE_CF_API_APITOKEN.'
+    if ($ApiToken -is [string] -and -not [string]::IsNullOrWhiteSpace($ApiToken)) {
+        # Environment variables and existing callers supply strings.
+        $ApiToken = ConvertTo-SecureString -String $ApiToken -AsPlainText -Force
     }
+    if ($ApiToken -isnot [securestring] -or $ApiToken.Length -eq 0) {
+        throw 'ApiToken must be a nonempty SecureString or string. Supply it with -ServiceSetting or MAESTER_SE_CF_API_APITOKEN.'
+    }
+    $protectedToken = $ApiToken.Copy()
+    $protectedToken.MakeReadOnly()
 
     # Cursor values are opaque and case-sensitive, including in cached request paths.
     $value = @{
         AccountId      = $AccountId.ToLowerInvariant()
         ZoneId         = if ($ZoneId) { $ZoneId.ToLowerInvariant() } else { $null }
         BucketName     = $BucketName
-        ApiToken       = $ApiToken
+        ApiToken       = $protectedToken
         ResponseCache  = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
         AllowedZoneIds = @{}
     }
@@ -50,7 +57,7 @@ function Test-CfCloudflare {
     param()
 
     $connection = Get-MtConnectionState
-    [bool]($connection -and $connection.AccountId -match '\A[0-9a-fA-F]{32}\z' -and -not [string]::IsNullOrWhiteSpace($connection.ApiToken))
+    [bool]($connection -and $connection.AccountId -match '\A[0-9a-fA-F]{32}\z' -and $connection.ApiToken -is [securestring] -and $connection.ApiToken.Length -gt 0)
 }
 
 function Disconnect-CfCloudflare {
