@@ -2,7 +2,7 @@
 
 ![Maester Pack for Cloudflare® with an orange orbital grid](assets/banner.jpg)
 
-**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack has a [v0.1.0 stable release](https://github.com/SamErde/maester-pack-for-cloudflare/releases/tag/v0.1.0). The commands below install that release; source changes after its tag require a later release. [Authentication guide](docs/authentication.md) · [Live evidence and limits](docs/live-validation.md)
+**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack declares version `0.1.1`. The command below installs that version once its [GitHub release](https://github.com/SamErde/maester-pack-for-cloudflare/releases) is published. Check release availability before installing; the published v0.1.0 release does not include the authentication fixes in this source tree. [Authentication guide](docs/authentication.md) · [Live evidence and limits](docs/live-validation.md)
 
 ## Run your first assessment
 
@@ -18,7 +18,7 @@ Import-Module Maester -RequiredVersion 3.0.0
 New-Item -ItemType Directory -Path ./cloudflare-assessment | Out-Null
 Push-Location ./cloudflare-assessment
 try {
-    Install-MtPack samerde/maester-pack-for-cloudflare -Version 0.1.0 -Scope Project
+    Install-MtPack samerde/maester-pack-for-cloudflare -Version 0.1.1 -Scope Project
     Disconnect-Maester | Out-Null
     Connect-Maester -Service SE.CF.Api -ServiceSetting @{
         AccountId = (Read-Host 'Cloudflare account ID').Trim()
@@ -31,7 +31,7 @@ try {
 }
 ```
 
-Maester normally waits 72 hours before installing a new release. If it reports that v0.1.0 is inside that cooldown, review the [published release](https://github.com/SamErde/maester-pack-for-cloudflare/releases/tag/v0.1.0) and repeat the install command with `-IncludeRecent` only if you accept the recent version. Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory in a fresh session. To focus discovery results, add `ZoneId` or `BucketName` to the `-ServiceSetting` hashtable. Each filter applies to its own resource family after discovery. [Automated runs and safe retries](docs/authentication.md) · [Maester Packs](https://maester.dev/docs/packs/)
+Maester normally waits 72 hours before installing a new release. If it reports that v0.1.1 is inside that cooldown, review the [published release](https://github.com/SamErde/maester-pack-for-cloudflare/releases) and repeat the install command with `-IncludeRecent` only if you accept the recent version. Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory in a fresh session. To focus discovery results, add `ZoneId` or `BucketName` to the `-ServiceSetting` hashtable. Each filter applies to its own resource family after discovery. [Automated runs and safe retries](docs/authentication.md) · [Maester Packs](https://maester.dev/docs/packs/)
 
 ## Checks
 
