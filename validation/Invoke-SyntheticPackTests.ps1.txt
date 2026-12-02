@@ -45,7 +45,13 @@ function Assert-ScenarioShape {
 
 function global:Invoke-RestMethod {
     [CmdletBinding()]
-    param($Method, [uri]$Uri, $Headers, $TimeoutSec)
+    param($Method, [uri]$Uri, $Headers, $TimeoutSec, $Authentication, [securestring]$Token)
+    if ($Authentication -ne 'Bearer' -or $Token.Length -eq 0 -or -not $Token.IsReadOnly() -or $Headers.ContainsKey('Authorization')) {
+        throw 'Expected PowerShell bearer authentication with a protected token.'
+    }
+    if ([pscredential]::new('fixture', $Token).GetNetworkCredential().Password -cne 'synthetic-token') {
+        throw 'The transport received the wrong synthetic token.'
+    }
     if ($Method -ne 'Get' -or $Uri.Host -ne 'api.cloudflare.com') { throw 'Unexpected synthetic transport call.' }
     $path = $Uri.AbsolutePath.TrimStart('/') -replace '^client/v4/', ''
     $query = $Uri.Query

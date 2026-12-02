@@ -4,7 +4,7 @@
   "Guid": "7a6908b6-f3ec-4722-9169-bce8547e549a",
   "Name": "Security Assessment for Cloudflare",
   "Description": "Read-only security checks for Cloudflare account settings, zones, R2, and WAF.",
-  "Version": "0.1.1",
+  "Version": "0.1.2",
   "Publisher": "samerde",
   "License": "MIT",
   "RequiresMaester": ">=3.0",

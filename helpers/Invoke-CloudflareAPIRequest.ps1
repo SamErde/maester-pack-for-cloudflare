@@ -22,7 +22,7 @@ function Invoke-CloudflareAPIRequest {
     )
 
     $connection = Get-MtConnectionState
-    if (-not $connection -or [string]::IsNullOrWhiteSpace($connection.ApiToken)) {
+    if (-not $connection -or $connection.ApiToken -isnot [securestring] -or $connection.ApiToken.Length -eq 0) {
         throw 'Cloudflare is not connected.'
     }
     if ($Path -notmatch '^[A-Za-z0-9/_?&=.%,+-]+$' -or $Path.Contains('..')) {
@@ -56,10 +56,10 @@ function Invoke-CloudflareAPIRequest {
         $response = $connection.ResponseCache[$cacheKey]
     } else {
         $uri = 'https://api.cloudflare.com/client/v4/' + $Path
-        $headers = @{ Authorization = "Bearer $($connection.ApiToken)" }
+        $headers = @{}
         if ($pathOnly -match '/r2/buckets') { $headers['cf-r2-jurisdiction'] = $Jurisdiction }
         try {
-            $response = Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+            $response = Invoke-RestMethod -Method Get -Uri $uri -Authentication Bearer -Token $connection.ApiToken -Headers $headers -TimeoutSec 30 -ErrorAction Stop
         } catch {
             $failure = $_
             $status = $null
