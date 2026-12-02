@@ -9,10 +9,10 @@ $productionScripts = @(
         if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
             throw "Missing pack source directory: $directory"
         }
-        Get-ChildItem -LiteralPath $directory -Recurse -File -Filter '*.ps1'
+        Get-ChildItem -LiteralPath $directory -Recurse -File -Force -Filter '*.ps1'
     }
 )
-$validationScripts = @(Get-ChildItem -LiteralPath 'validation' -Recurse -File -Filter '*.ps1.txt')
+$validationScripts = @(Get-ChildItem -LiteralPath 'validation' -Recurse -File -Force -Filter '*.ps1.txt')
 if ($productionScripts.Count -eq 0 -or $validationScripts.Count -eq 0) {
     throw 'Static analysis found no production or validation scripts.'
 }
