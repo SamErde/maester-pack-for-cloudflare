@@ -4,11 +4,24 @@ This pack makes read-only requests to the Cloudflare management API with an `Aut
 
 The connector stores a read-only copy of the token as a `SecureString` in Maesterâ€™s connection state. PowerShell unwraps it to build the Bearer header for each uncached HTTPS request to `api.cloudflare.com`. Use a fresh process and private assessment directory. Every PowerShell module in that session can potentially access connections or process environment values, so load only code you trust. Keep the report private: result rows can identify resources and members.
 
-**Version note:** The connection reset and outward error sanitization first ship in v0.1.1. The published v0.1.0 tag lacks them. Check the [GitHub releases](https://github.com/SamErde/maester-pack-for-cloudflare/releases) before installing; follow the v0.1.0 retry and exception guidance below when using that older version.
+**Version note:** The `SecureString` prompt requires v0.1.2 or later. Use `Read-Host -MaskInput` on older releases. The connection reset and outward error sanitization first ship in v0.1.1. The published v0.1.0 tag lacks them. Check the [GitHub releases](https://github.com/SamErde/maester-pack-for-cloudflare/releases) before installing; follow the v0.1.0 retry and exception guidance below when using that older version.
 
 ## Interactive session
 
-Use a scoped user-owned API token with a suitable expiry. [Install the published pack](../README.md#run-your-first-assessment), then enter the account ID and token at the prompts. Pass the token directly through `-ServiceSetting` with `Read-Host -AsSecureString` on a pack version that supports it. Use `Read-Host -MaskInput` with the pinned v0.1.1 release. The README example avoids a separate token variable, disconnects in `finally`, and runs in a fresh process. The prompt value is not part of the command entered into shell history.
+Use a scoped user-owned API token with a suitable expiry. In a fresh PowerShell session, open the project where you [installed v0.1.2 or later](../README.md#run-your-first-assessment). Paste the following block and enter the 32-character account ID and API token when prompted.
+
+```powershell
+Disconnect-Maester | Out-Null
+Connect-Maester -Service SE.CF.Api -ServiceSetting @{
+    AccountId = (Read-Host 'Cloudflare account ID').Trim()
+    ApiToken  = Read-Host 'Cloudflare API token' -AsSecureString
+}
+if (-not (Test-MtConnection -Service SE.CF.Api)) {
+    throw 'Cloudflare connection settings were rejected.'
+}
+```
+
+PowerShell masks the token prompt and keeps the entered value out of shell history. The connection check confirms that the connector accepted the settings locally. When you finish running checks, run `Disconnect-Maester` to clear the session connection.
 
 If you need to retry in the same process, call `Disconnect-Maester` before connecting again. If `MAESTER_SE_CF_API_APITOKEN` was set by an earlier run, remove or replace it before any attempt that should not reuse that credential:
 

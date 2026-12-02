@@ -8,6 +8,8 @@
 
 Use PowerShell 7.4 or later and Maester 3.0.0 or later. Have your 32-character Cloudflare account ID and a scoped, read-only **Cloudflare API token** ready. A user-owned token is suitable for an interactive assessment; an account-owned token is suitable for automation where the required API endpoints support it. Some checks may inventory **account-owned** tokens only. [Choose and protect the credential](docs/authentication.md) · [Permissions by endpoint](docs/discovery-permissions.md)
 
+This walkthrough uses v0.1.2, the first release with `SecureString` support. If you are using v0.1.1, follow the [v0.1.1 walkthrough](https://github.com/SamErde/maester-pack-for-cloudflare/tree/v0.1.1#run-your-first-assessment).
+
 Start a fresh PowerShell session in a private working directory. The assessment folder holds the project configuration, lock file and report. Review the pack's risk rating, published version and network destination (`api.cloudflare.com`) when Maester asks for approval.
 
 ```powershell
@@ -18,11 +20,11 @@ Import-Module Maester -RequiredVersion 3.0.0
 New-Item -ItemType Directory -Path ./cloudflare-assessment | Out-Null
 Push-Location ./cloudflare-assessment
 try {
-    Install-MtPack samerde/maester-pack-for-cloudflare -Version v0.1.1 -Scope Project
+    Install-MtPack samerde/maester-pack-for-cloudflare -Version v0.1.2 -Scope Project
     Disconnect-Maester | Out-Null
     Connect-Maester -Service SE.CF.Api -ServiceSetting @{
         AccountId = (Read-Host 'Cloudflare account ID').Trim()
-        ApiToken  = Read-Host 'Cloudflare API token' -MaskInput
+        ApiToken  = Read-Host 'Cloudflare API token' -AsSecureString
     } | Out-Null
     if (-not (Test-MtConnection -Service SE.CF.Api)) { throw 'Cloudflare connection settings were rejected.' }
     Invoke-Maester -Path . -Pack SE.CF -SkipBuiltIn -NonInteractive
@@ -31,9 +33,9 @@ try {
 }
 ```
 
-The pinned v0.1.1 release uses the masked string prompt above. With a pack build that supports `SecureString`, use `Read-Host 'Cloudflare API token' -AsSecureString` for `ApiToken`.
+The token prompt returns a `SecureString` to the connector. The connector keeps a read-only copy in the session and PowerShell unwraps it when preparing an HTTPS request.
 
-Maester normally waits 72 hours before installing a new release. If it reports that v0.1.1 is inside that cooldown, review the [published release](https://github.com/SamErde/maester-pack-for-cloudflare/releases) and repeat the install command with `-IncludeRecent` only if you accept the recent version. Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory in a fresh session. To focus discovery results, add `ZoneId` or `BucketName` to the `-ServiceSetting` hashtable. Each filter applies to its own resource family after discovery. [Automated runs and safe retries](docs/authentication.md) · [Maester Packs](https://maester.dev/docs/packs/)
+Maester normally waits 72 hours before installing a new release. If it reports that v0.1.2 is inside that cooldown, review the [published release](https://github.com/SamErde/maester-pack-for-cloudflare/releases) and repeat the install command with `-IncludeRecent` only if you accept the recent version. Open the report in the assessment directory. Keep it private because result rows can identify members, tokens, zones and buckets. To repeat a run, open the existing assessment directory in a fresh session. To focus discovery results, add `ZoneId` or `BucketName` to the `-ServiceSetting` hashtable. Each filter applies to its own resource family after discovery. [Automated runs and safe retries](docs/authentication.md) · [Maester Packs](https://maester.dev/docs/packs/)
 
 ## Checks
 

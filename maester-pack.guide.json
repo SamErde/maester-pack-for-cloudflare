@@ -2,12 +2,12 @@
   "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
   "Summary": "Read-only security assessment of Cloudflare account settings, members, account-owned API tokens, zones, R2 buckets, and WAF managed rulesets.",
   "Prerequisites": [
-    { "Text": "PowerShell 7.4+, Maester 3.0+ (validated on stable 3.0.0), the installed v0.1.1 pack, one Cloudflare account ID and a scoped read-only API token. See the repository README for released-pack installation. The v0.1.0 release lacks the connector reset and outward error sanitization in v0.1.1." }
+    { "Text": "PowerShell 7.4+, Maester 3.0+ (validated on stable 3.0.0), the installed v0.1.2 or later, one Cloudflare account ID and a scoped read-only API token. See the repository README for released-pack installation. The v0.1.0 release lacks the connector reset and outward error sanitization in v0.1.1." }
   ],
   "Connect": {
     "Steps": [
       { "Text": "Start in a fresh PowerShell process, or clear any earlier connection and environment token before retrying.", "Command": "Disconnect-Maester | Out-Null\nRemove-Item Env:MAESTER_SE_CF_API_APITOKEN -ErrorAction SilentlyContinue" },
-      { "Text": "Prompt for a scoped Cloudflare API token without placing its value in shell history. ZoneId and BucketName may be added as optional filters.", "Command": "Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = (Read-Host 'Cloudflare account ID').Trim(); ApiToken = (Read-Host 'Cloudflare API token' -MaskInput) } | Out-Null\nif (-not (Test-MtConnection -Service SE.CF.Api)) { throw 'Cloudflare connection settings were rejected.' }" }
+      { "Text": "Prompt for a scoped Cloudflare API token without placing its value in shell history. ZoneId and BucketName may be added as optional filters.", "Command": "Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = (Read-Host 'Cloudflare account ID').Trim(); ApiToken = (Read-Host 'Cloudflare API token' -AsSecureString) } | Out-Null\nif (-not (Test-MtConnection -Service SE.CF.Api)) { throw 'Cloudflare connection settings were rejected.' }" }
     ],
     "More": "https://github.com/SamErde/maester-pack-for-cloudflare/blob/main/docs/authentication.md"
   },
