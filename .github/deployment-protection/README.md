@@ -1,0 +1,11 @@
+# Maintainer Cloudflare deployment gate
+
+The existing `cloudflare-live-validation` environment remains the manual path. A separate `cloudflare-live-maintainer` environment uses the GitHub App rule in this directory. Workflow routing is enabled by the repository variable `CLOUDFLARE_MAINTAINER_GATE=enabled`. Keep that variable unset until integration verification finishes.
+
+1. Create a private GitHub App scoped to this repository. Give it repository Actions, Contents, and Pull requests read access, and Deployments read and write access. Subscribe to Deployment protection rule events. Point the webhook at `/github/webhook` on the trusted HTTPS service hosting `server.mjs` with Node.js 22 or later. Deploy the service from reviewed default-branch code. The service requires no Cloudflare credential.
+2. Provide `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_FILE`, `GITHUB_WEBHOOK_SECRET`, `TRUSTED_HEAD_BRANCHES` (comma-separated exact branch names), and `APPROVED_WORKFLOW_BLOB` (Git blob SHA of the reviewed live workflow). Store the app credentials in the host's secret store.
+3. Restrict creation, updates and deletion of the trusted head branches to the maintainer before allowlisting them. The App checks the configured branch names. GitHub repository rules enforce who can write to them.
+4. Configure the maintainer environment for PR merge refs, disable administrator bypass, and enable the App rule. Test without Cloudflare credentials first. Verify a maintainer PR on an allowlisted branch reaches App approval, a contributor's request cannot receive App approval, and a stale head or changed workflow remains unapproved. Confirm the signed webhook ref, SHA, and workflow run metadata match the gate's checks.
+5. Populate the maintainer environment with a scoped read-only validation credential only after those tests pass. Keep required reviewers and the existing credentials on the manual environment. Enable routing and verify both paths. To roll back, unset the routing variable and remove the maintainer environment credentials.
+
+A request the App cannot verify stays unapproved. Moving an owner PR onto a trusted branch or using the existing manual route requires a fresh workflow run. Run the policy tests with `node --test .github/deployment-protection/gate.test.mjs`.
