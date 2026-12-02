@@ -18,7 +18,7 @@ Import-Module Maester -RequiredVersion 3.0.0
 New-Item -ItemType Directory -Path ./cloudflare-assessment | Out-Null
 Push-Location ./cloudflare-assessment
 try {
-    Install-MtPack samerde/maester-pack-for-cloudflare -Version 0.1.1 -Scope Project
+    Install-MtPack samerde/maester-pack-for-cloudflare -Version v0.1.1 -Scope Project
     Disconnect-Maester | Out-Null
     Connect-Maester -Service SE.CF.Api -ServiceSetting @{
         AccountId = (Read-Host 'Cloudflare account ID').Trim()
