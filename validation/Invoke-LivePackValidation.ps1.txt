@@ -6,12 +6,15 @@ $phase = 'inputs'
 $errorIds = @()
 $r2Diagnostics = @()
 try {
-    if ($env:CLOUDFLARE_ACCOUNT_ID -notmatch '^[0-9a-fA-F]{32}$' -or
+    if ($env:CLOUDFLARE_ACCOUNT_ID -notmatch '\A[0-9a-fA-F]{32}\z' -or
         [string]::IsNullOrWhiteSpace($env:MAESTER_SE_CF_API_APITOKEN)) {
         throw 'Invalid live validation inputs.'
     }
     $phase = 'connect'
     Connect-Maester -Service SE.CF.Api -ServiceSetting @{ AccountId = $env:CLOUDFLARE_ACCOUNT_ID } 2>$null 3>$null 4>$null 5>$null 6>$null | Out-Null
+    if (-not (Test-MtConnection -Service SE.CF.Api 2>$null 3>$null 4>$null 5>$null 6>$null)) {
+        throw 'The Cloudflare connection was not established.'
+    }
     $phase = 'run-checks'
     $rows = @(Invoke-MtTest -Path . 2>$null 3>$null 4>$null 5>$null 6>$null)
 
@@ -56,6 +59,9 @@ try {
             "$($Matches[1]): $stage$jurisdiction; $category$apiCode"
         } | Sort-Object -Unique)
         throw 'One or more check families returned an error.'
+    }
+    if (-not @($rows | Where-Object { $_.Result -in 'Passed', 'Failed', 'Investigate' }).Count) {
+        throw 'The live run did not assess any resource.'
     }
 
     $phase = 'summary'

@@ -87,7 +87,9 @@ function Invoke-CloudflareAPIRequest {
                 }
                 if ($apiCode) { $detail += " Cloudflare error code: $apiCode." }
                 if ($status -eq 401 -or $status -eq 403) { $detail += " Check the token's read permissions for this check." }
-                throw [System.Exception]::new($detail, $failure.Exception)
+                # The original transport exception may contain the API response body.
+                # Keep only the safe diagnostic, including when callers serialize it.
+                throw [System.Exception]::new($detail)
             }
         }
         if (-not $connection.ResponseCache.ContainsKey($cacheKey)) {

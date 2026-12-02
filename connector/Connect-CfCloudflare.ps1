@@ -11,13 +11,17 @@ function Connect-CfCloudflare {
         [string] $ApiToken
     )
 
-    if ($AccountId -notmatch '^[0-9a-fA-F]{32}$') {
+    # A failed reconnection must not leave an earlier account or token active,
+    # including when the session's WhatIf preference is set.
+    Clear-MtConnectionState -WhatIf:$false -Confirm:$false
+
+    if ($AccountId -notmatch '\A[0-9a-fA-F]{32}\z') {
         throw 'AccountId must be the 32-character hexadecimal ID of one Cloudflare account.'
     }
-    if ($ZoneId -and $ZoneId -notmatch '^[0-9a-fA-F]{32}$') {
+    if ($ZoneId -and $ZoneId -notmatch '\A[0-9a-fA-F]{32}\z') {
         throw 'ZoneId must be a 32-character hexadecimal Cloudflare zone ID when supplied.'
     }
-    if ($BucketName -and $BucketName -notmatch '^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$') {
+    if ($BucketName -and $BucketName -notmatch '\A[a-z0-9][a-z0-9-]{1,62}[a-z0-9]\z') {
         throw 'BucketName must be a valid R2 bucket name when supplied.'
     }
     if ([string]::IsNullOrWhiteSpace($ApiToken)) {
@@ -46,7 +50,7 @@ function Test-CfCloudflare {
     param()
 
     $connection = Get-MtConnectionState
-    [bool]($connection -and $connection.AccountId -match '^[0-9a-fA-F]{32}$' -and -not [string]::IsNullOrWhiteSpace($connection.ApiToken))
+    [bool]($connection -and $connection.AccountId -match '\A[0-9a-fA-F]{32}\z' -and -not [string]::IsNullOrWhiteSpace($connection.ApiToken))
 }
 
 function Disconnect-CfCloudflare {

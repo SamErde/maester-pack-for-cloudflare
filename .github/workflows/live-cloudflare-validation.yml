@@ -11,7 +11,7 @@ permissions:
 jobs:
   live-validate:
     if: >-
-      github.event.pull_request.number == 23 &&
+      github.event.pull_request.number == 25 &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.label.name == 'cloudflare-live-validation'
     runs-on: ubuntu-latest
