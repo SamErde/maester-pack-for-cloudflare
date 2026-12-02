@@ -2,7 +2,7 @@
   "$schema": "https://maester.dev/schemas/maester-pack-guide-1.0.json",
   "Summary": "Read-only security assessment of Cloudflare account settings, members, account-owned API tokens, zones, R2 buckets, and WAF managed rulesets.",
   "Prerequisites": [
-    { "Text": "PowerShell 7.4+, Maester 3.0+ (validated on stable 3.0.0), the installed pack, one Cloudflare account ID and a scoped read-only API token. See the repository README for released-pack installation." }
+    { "Text": "PowerShell 7.4+, Maester 3.0+ (validated on stable 3.0.0), the installed v0.1.1 pack, one Cloudflare account ID and a scoped read-only API token. See the repository README for released-pack installation. The v0.1.0 release lacks the connector reset and outward error sanitization in v0.1.1." }
   ],
   "Connect": {
     "Steps": [
