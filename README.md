@@ -2,13 +2,13 @@
 
 ![Maester Pack for Cloudflare® with an orange orbital grid](assets/banner.jpg)
 
-**Security Assessment for Cloudflare** runs 12 read-only Maester checks against one Cloudflare account. It reports which settings need attention and which resources your token could assess. This independent, [MIT-licensed](LICENSE) community pack declares version `0.1.1`. The command below installs that version once its [GitHub release](https://github.com/SamErde/maester-pack-for-cloudflare/releases) is published. Check release availability before installing; the published v0.1.0 release does not include the authentication fixes in this source tree. [Authentication guide](docs/authentication.md) · [Live evidence and limits](docs/live-validation.md)
+**Security Assessment for Cloudflare** checks Cloudflare account settings, public zones, DNS, WAF, R2 buckets, and more. It reports which settings need attention and which resources your token could assess.
 
 ## Run your first assessment
 
-Use PowerShell 7.4 or later and Maester 3.0.0 or later. Have your 32-character hexadecimal account ID and a scoped, read-only **Cloudflare API token** ready. A user-owned token is suitable for an interactive assessment; an account-owned token is suitable for automation where the required API endpoints support it. Check 1008 inventories **account-owned** tokens only. [Choose and protect the credential](docs/authentication.md) · [Permissions by endpoint](docs/discovery-permissions.md)
+Use PowerShell 7.4 or later and Maester 3.0.0 or later. Have your 32-character Cloudflare account ID and a scoped, read-only **Cloudflare API token** ready. A user-owned token is suitable for an interactive assessment; an account-owned token is suitable for automation where the required API endpoints support it. Some checks may inventory **account-owned** tokens only. [Choose and protect the credential](docs/authentication.md) · [Permissions by endpoint](docs/discovery-permissions.md)
 
-Start a fresh PowerShell session in a private working directory. The assessment folder holds the project configuration, lock file and report. Review the pack's Medium risk rating, published version and network destination (`api.cloudflare.com`) when Maester asks for approval.
+Start a fresh PowerShell session in a private working directory. The assessment folder holds the project configuration, lock file and report. Review the pack's risk rating, published version and network destination (`api.cloudflare.com`) when Maester asks for approval.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
